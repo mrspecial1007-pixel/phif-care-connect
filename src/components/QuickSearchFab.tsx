@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { usePatientStatuses } from "@/lib/queries";
 import { nameMatchesQuery } from "@/lib/name-normalize";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 
 export function QuickSearchFab() {
   const [open, setOpen] = useState(false);
@@ -38,13 +39,14 @@ export function QuickSearchFab() {
   return (
     <>
       {!hideFab && (
-        <button
+        <Button
+          size="icon"
           onClick={() => setOpen(true)}
           aria-label="بحث سريع"
-          className="fixed z-40 bottom-28 md:bottom-6 left-4 h-12 w-12 rounded-full bg-primary text-primary-foreground shadow-lg flex items-center justify-center hover:scale-105 transition"
+          className="fixed z-40 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] md:bottom-6 left-4 h-12 w-12 rounded-full shadow-lg flex items-center justify-center motion-safe:hover:scale-105 transition"
         >
           <Search className="h-5 w-5" />
-        </button>
+        </Button>
       )}
 
       {open && (

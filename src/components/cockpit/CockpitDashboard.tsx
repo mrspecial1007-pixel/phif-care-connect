@@ -1,133 +1,109 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Bar, BarChart, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useMemo, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { CalendarDays, ChevronLeft, RefreshCw, Phone } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { PhifPreparationList } from "@/components/PhifPreparationList";
+import { PatientProfileLink } from "@/components/DashboardNavigation";
+import { usePatientStatuses, useSession } from "@/lib/queries";
+import { getItemsAnalytics } from "@/lib/items-analytics.functions";
+import { currentReportMonth, financialSummary } from "@/lib/items-analytics.helpers";
+import { itemsAnalyticsScope, itemsAnalyticsCacheOptions } from "@/lib/items-analytics-cache.helpers";
+import { aggregatePhifAnalytics, analyticsBoxLabel } from "@/lib/phif-analytics.model";
+import { analyticsMonths } from "@/lib/phif-analytics-period.helpers";
+import { buildPhifPreparationIndex } from "@/lib/phif-preparation.helpers";
+import { groupPreparationItems } from "@/lib/phif-preparation-list.helpers";
+import { todayISOLocal } from "@/lib/date";
+import { cockpitPatientLists, cockpitSyncStopped } from "@/lib/cockpit.helpers";
+import { getCockpitSync } from "@/lib/cockpit.functions";
 
-// ⚠️ بيانات تجريبية للعرض فقط — غير مرتبطة بأي بيانات فعلية
-const DEMO_DUE = [
-  { name: "مستفيد تجريبي 1", due: "2026-11-27" },
-  { name: "مستفيد تجريبي 2", due: "2026-11-28" },
-  { name: "مستفيد تجريبي 3", due: "2026-11-28" },
-  { name: "مستفيد تجريبي 4", due: "2026-11-29" },
-];
-const DEMO_CLAIMS = [
-  { period: "08", tracker: 18400, settled: 17950 },
-  { period: "09", tracker: 21200, settled: 20100 },
-  { period: "10", tracker: 23850, settled: 23850 },
-  { period: "11", tracker: 19600, settled: 18200 },
-];
-const DEMO_DUPES = { count: 3, inflation: 184.5, numbers: ["DEMO-1001", "DEMO-1047", "DEMO-1102"] };
-const DEMO_MISSING_COST = 12;
-const DEMO_SYNC = { ok: true, at: "2026-11-27 01:40" };
-const DEMO_DAILY = Array.from({ length: 26 }, (_, i) => ({ d: i + 1, v: 600 + ((i * 137) % 500) }));
+const fmt = (n: number, d = 0) => n.toLocaleString("en-US", { maximumFractionDigits: d });
+const money = (n: number | null | undefined) => n == null ? "لا توجد بيانات" : `${fmt(n, 3)} دينار`;
+const monthLabel = (month: string) => new Intl.DateTimeFormat("ar-LY-u-nu-latn", { month: "long", year: "numeric" }).format(new Date(`${month}-15T12:00:00`));
+const dateLabel = (date: string | null | undefined) => date ? new Intl.DateTimeFormat("ar-LY-u-nu-latn", { dateStyle: "medium", timeStyle: "short" }).format(new Date(date)) : "لا توجد بيانات";
+const Empty = ({ children = "لا توجد بيانات" }: { children?: ReactNode }) => <p className="py-5 text-center text-xs leading-6 text-muted-foreground">{children}</p>;
 
-const fmt = (n: number, d = 0) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
-const dinar = (n: number) => `${fmt(n, 3)} دينار`;
-
-function Panel({ n, title, loading, children, className = "" }: { n: number; title: string; loading: boolean; children: ReactNode; className?: string }) {
-  return (
-    <section className={`rounded-xl border border-border bg-card p-3 flex flex-col min-w-0 ${className}`}>
-      <header className="flex items-center justify-between gap-2 mb-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="font-mono text-xs text-primary">{String(n).padStart(2, "0")}</span>
-          <h2 className="text-sm font-semibold truncate">{title}</h2>
-        </div>
-        <span className="flex items-center gap-1 text-[10px] text-muted-foreground shrink-0">
-          <span className={`h-1.5 w-1.5 rounded-full ${loading ? "bg-chart-4 animate-pulse" : "bg-success"}`} />
-          {loading ? "جاري التحميل" : "جاهز"}
-        </span>
-      </header>
-      {loading ? <div className="flex-1 min-h-24 rounded-md bg-muted animate-pulse" /> : <div className="flex-1 min-w-0">{children}</div>}
-    </section>
-  );
+function Panel({ n, title, loading, error, children }: { n: number; title: string; loading: boolean; error?: boolean; children: ReactNode }) {
+  return <section className="flex min-w-0 flex-col rounded-lg border border-border bg-card p-3">
+    <header className="mb-3 flex items-start justify-between gap-2">
+      <div className="flex min-w-0 items-start gap-2"><span className="pt-0.5 font-mono text-xs text-primary">{String(n).padStart(2, "0")}</span><h2 className="text-sm font-semibold leading-5">{title}</h2></div>
+      <span className="flex shrink-0 items-center gap-1 pt-1 text-[10px] text-muted-foreground"><span className={`size-1.5 rounded-full ${loading ? "bg-chart-4 motion-safe:animate-pulse" : error ? "bg-destructive" : "bg-success"}`} />{loading ? "جاري التحميل" : error ? "غير متاح" : "جاهز"}</span>
+    </header>
+    {loading ? <div className="min-h-28 rounded-md bg-muted motion-safe:animate-pulse" /> : error ? <Empty>تعذر تحميل البيانات؛ أعد المحاولة.</Empty> : children}
+  </section>;
 }
 
-function Ring({ value, max }: { value: number; max: number }) {
-  const r = 34, c = 2 * Math.PI * r, p = Math.min(value / max, 1);
-  return (
-    <svg viewBox="0 0 80 80" className="h-24 w-24">
-      <circle cx="40" cy="40" r={r} fill="none" stroke="var(--muted)" strokeWidth="7" />
-      <circle cx="40" cy="40" r={r} fill="none" stroke="var(--primary)" strokeWidth="7" strokeLinecap="round"
-        strokeDasharray={c} strokeDashoffset={c * (1 - p)} transform="rotate(-90 40 40)" />
-      <text x="40" y="46" textAnchor="middle" className="fill-foreground" fontSize="20" fontWeight="700">{value}</text>
-    </svg>
-  );
+function PatientList({ rows }: { rows: ReturnType<typeof cockpitPatientLists>["due"] }) {
+  return <><div className="mb-2 font-mono text-3xl font-bold tabular-nums">{fmt(rows.length)}</div>
+    {rows.length ? <ul className="max-h-64 divide-y divide-border overflow-y-auto pe-1">
+      {rows.map(p => <li key={p.patient_id} className="space-y-1.5 py-2 text-xs">
+        <div className="flex items-start justify-between gap-2"><PatientProfileLink patientId={p.patient_id} className="min-w-0 break-words font-medium hover:text-primary">{p.patient_name}</PatientProfileLink><bdi className="shrink-0 font-mono text-muted-foreground">{p.displayDue}</bdi></div>
+        {p.phone ? <a href={`tel:${p.phone}`} className="inline-flex items-center gap-1.5 text-primary"><Phone className="size-3" /><bdi dir="ltr">{p.phone}</bdi></a> : <span className="text-muted-foreground">الهاتف غير مسجل</span>}
+      </li>)}
+    </ul> : <Empty />}
+  </>;
 }
-
-const tip = { contentStyle: { background: "var(--popover)", border: "1px solid var(--border)", fontSize: 11, direction: "rtl" as const } };
 
 export function CockpitDashboard() {
-  const [loading, setLoading] = useState(true);
-  useEffect(() => { const t = setTimeout(() => setLoading(false), 700); return () => clearTimeout(t); }, []);
-  const monthTotal = DEMO_DAILY.reduce((s, x) => s + x.v, 0);
+  const session = useSession();
+  const scope = itemsAnalyticsScope(session.data);
+  const patients = usePatientStatuses();
+  const currentMonth = currentReportMonth();
+  const [month, setMonth] = useState(currentMonth);
+  const [monthPicker, setMonthPicker] = useState(false);
+  const today = todayISOLocal();
+  const until = useMemo(() => {
+    const date = new Date(`${today}T12:00:00`); date.setDate(date.getDate() + 3);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  }, [today]);
+  const reportOptions = (selectedMonth: string) => ({ ...itemsAnalyticsCacheOptions,
+    queryKey: ["items_analytics", scope, "cockpit", selectedMonth], enabled: !!scope,
+    queryFn: () => getItemsAnalytics({ data: { month: selectedMonth, source: "all", financial: false } }),
+  });
+  const topReport = useQuery(reportOptions(month));
+  const currentReport = useQuery(reportOptions(currentMonth));
+  const sync = useQuery({ queryKey: ["items_analytics", scope, "cockpit_sync"], enabled: !!scope,
+    queryFn: () => getCockpitSync(), staleTime: 30_000, refetchInterval: 60_000, retry: false });
+  const lists = useMemo(() => cockpitPatientLists(patients.data || [], today, until), [patients.data, today, until]);
+  const preparation = useMemo(() => buildPhifPreparationIndex(patients.data || [], today, until), [patients.data, today, until]);
+  const preparationReport = useMemo(() => groupPreparationItems(patients.data || [], preparation), [patients.data, preparation]);
+  const aggregate = useMemo(() => topReport.data && !topReport.error ? aggregatePhifAnalytics(topReport.data.movements) : null, [topReport.data, topReport.error]);
+  const finances = useMemo(() => currentReport.data && !currentReport.error && currentReport.data.movements.length
+    ? financialSummary(currentReport.data.movements) : null, [currentReport.data, currentReport.error]);
+  const stopped = cockpitSyncStopped(sync.data?.lastSuccess ?? null);
+  const patientError = !!patients.error;
+  const refresh = () => { void patients.refetch(); void topReport.refetch(); void currentReport.refetch(); void sync.refetch(); };
 
-  return (
-    <div className="dark">
-      <div className="rounded-2xl bg-background text-foreground p-3 sm:p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h1 className="text-lg font-bold">لوحة القيادة</h1>
-          <span className="rounded-full border border-chart-4/50 px-2 py-0.5 text-[10px] text-chart-4">بيانات تجريبية</span>
-        </div>
-        <div className="grid gap-3 grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
-          <Panel n={1} title="المنتفعون المستحقون (3 أيام)" loading={loading}>
-            <div className="flex items-center gap-3">
-              <Ring value={DEMO_DUE.length} max={10} />
-              <ul className="flex-1 space-y-1 text-xs min-w-0">
-                {DEMO_DUE.map((p) => (
-                  <li key={p.name} className="flex justify-between gap-2"><span className="truncate">{p.name}</span><span className="font-mono text-muted-foreground" dir="ltr">{p.due}</span></li>
-                ))}
-              </ul>
-            </div>
-          </Panel>
-
-          <Panel n={2} title="المطالبات مقابل التسويات" loading={loading} className="md:col-span-2 xl:col-span-1">
-            <div className="h-28" dir="ltr">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={DEMO_CLAIMS}>
-                  <XAxis dataKey="period" tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false} />
-                  <YAxis hide />
-                  <Tooltip {...tip} formatter={(v: number) => dinar(v)} />
-                  <Bar dataKey="tracker" name="المتتبع" fill="var(--primary)" radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="settled" name="التسوية" fill="var(--chart-2)" radius={[3, 3, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="mt-2 grid grid-cols-4 gap-1 text-center text-[10px]">
-              {DEMO_CLAIMS.map((c) => {
-                const diff = c.tracker - c.settled;
-                return <div key={c.period} className="rounded bg-muted p-1"><div className="text-muted-foreground">شهر {c.period}</div><div className={`font-mono ${diff ? "text-destructive" : "text-success"}`}>{fmt(diff)}</div></div>;
-              })}
-            </div>
-          </Panel>
-
-          <Panel n={3} title="الفواتير المكررة" loading={loading}>
-            <div className="flex items-end justify-between">
-              <div><div className="text-3xl font-bold font-mono">{DEMO_DUPES.count}</div><div className="text-[10px] text-muted-foreground">فاتورة مكررة</div></div>
-              <div className="text-left"><div className="text-sm font-semibold text-destructive">{dinar(DEMO_DUPES.inflation)}</div><div className="text-[10px] text-muted-foreground">قيمة التضخم</div></div>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1">{DEMO_DUPES.numbers.map((x) => <span key={x} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">{x}</span>)}</div>
-          </Panel>
-
-          <Panel n={4} title="التكاليف الناقصة" loading={loading}>
-            <div className="text-3xl font-bold font-mono text-chart-4">{DEMO_MISSING_COST}</div>
-            <div className="text-xs text-muted-foreground">صنف بدون سعر تكلفة</div>
-          </Panel>
-
-          <Panel n={5} title="حالة المزامنة" loading={loading}>
-            <div className="flex items-center gap-3">
-              <span className={`h-4 w-4 rounded-full ${DEMO_SYNC.ok ? "bg-success" : "bg-destructive"}`} />
-              <div><div className="text-sm font-semibold">{DEMO_SYNC.ok ? "آخر مزامنة ناجحة" : "فشلت المزامنة"}</div><div className="font-mono text-xs text-muted-foreground" dir="ltr">{DEMO_SYNC.at}</div></div>
-            </div>
-          </Panel>
-
-          <Panel n={6} title="إجمالي الصرف هذا الشهر" loading={loading}>
-            <div className="text-2xl font-bold">{dinar(monthTotal)}</div>
-            <div className="h-12 mt-1" dir="ltr">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={DEMO_DAILY}><Tooltip {...tip} formatter={(v: number) => dinar(v)} labelFormatter={(d) => `يوم ${d}`} /><Line dataKey="v" stroke="var(--primary)" strokeWidth={2} dot={false} /></LineChart>
-              </ResponsiveContainer>
-            </div>
-          </Panel>
-        </div>
-      </div>
+  return <div className="dark" dir="rtl"><div className="space-y-3 rounded-lg bg-background p-3 text-foreground sm:p-4">
+    <div className="flex items-center justify-between gap-2"><div><h1 className="text-lg font-bold">لوحة القيادة</h1><p className="mt-1 text-[11px] text-muted-foreground">{monthLabel(currentMonth)}</p></div><Button variant="outline" size="icon" onClick={refresh} title="تحديث البيانات المحفوظة" aria-label="تحديث البيانات المحفوظة"><RefreshCw className="size-4" /></Button></div>
+    <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <Panel n={1} title="المستفيدون المستحقون اليوم وخلال 3 أيام" loading={patients.isLoading} error={patientError}><PatientList rows={lists.due} /></Panel>
+      <Panel n={2} title="المستفيدون المتأخرون عن موعدهم" loading={patients.isLoading} error={patientError}><PatientList rows={lists.overdue} /></Panel>
+      <Panel n={3} title="أكثر 10 أصناف صرفًا بالعلب" loading={topReport.isLoading} error={!!topReport.error}>
+        <div className="mb-2 flex items-center justify-between gap-2"><span className="text-xs text-muted-foreground">{monthLabel(month)}</span><Button size="icon" variant="ghost" aria-label="تبديل شهر أعلى الأصناف" title="تبديل الشهر" onClick={() => setMonthPicker(v => !v)}><CalendarDays className="size-4" /></Button></div>
+        {monthPicker && <Input type="month" aria-label="شهر أعلى الأصناف" value={month} max={currentMonth} className="mb-3" onChange={e => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(e.target.value)) setMonth(e.target.value); }} />}
+        {!aggregate?.rows ? <Empty /> : !aggregate.rankingComplete ? <Empty>الترتيب غير متاح: {analyticsBoxLabel(aggregate.total)} أو هويات علمية غير محسومة.</Empty> : <ol className="divide-y divide-border">
+          {aggregate.generics.slice(0, 10).map((g, i) => <li key={g.id} className="flex items-start gap-2 py-2 text-xs"><span className="w-4 shrink-0 font-mono text-muted-foreground">{i + 1}</span><div className="min-w-0 flex-1"><p className="break-words font-medium"><bdi>{g.name}</bdi></p><p className="mt-1 flex flex-wrap gap-1 text-[10px] text-muted-foreground"><bdi>{g.strength}</bdi><bdi>{g.form}</bdi></p></div><span className="shrink-0 text-primary"><bdi>{g.total.value == null ? "غير محدد" : fmt(g.total.value, 3)}</bdi> علبة</span></li>)}
+        </ol>}
+      </Panel>
+      <Panel n={4} title="مخزون PHIF Supplier مقابل المخزون الفعلي" loading={false}>
+        <div className="mb-2 flex flex-wrap gap-3 text-[10px]"><span className="flex items-center gap-1"><i className="size-2 rounded-sm bg-chart-2" />PHIF Supplier</span><span className="flex items-center gap-1"><i className="size-2 rounded-sm bg-chart-1" />المخزون الفعلي</span></div>
+        <Empty>لا توجد بيانات مخزون شهرية موثقة تفصل المصدرين؛ كميات الصرف ليست أرصدة مخزون.</Empty>
+        <div className="grid grid-cols-2 gap-2 text-[10px] sm:grid-cols-3">{analyticsMonths(currentMonth).map(m => <div key={m} className="border-t border-border pt-2"><p className="font-medium">{monthLabel(m)}</p><p className="mt-1 text-muted-foreground">Supplier / Actual: غير متاح</p><p className="text-muted-foreground">الفرق بالعلب: لا توجد بيانات</p></div>)}</div>
+      </Panel>
+      <Panel n={5} title="إجمالي الصرف والتكلفة هذا الشهر" loading={currentReport.isLoading} error={!!currentReport.error}>
+        <div className="space-y-4"><div><p className="mb-1 text-xs text-muted-foreground">قيمة الصرف</p><p className="break-words text-2xl font-bold tabular-nums">{money(finances?.revenue)}</p></div><div className="border-t border-border pt-3"><p className="mb-1 text-xs text-muted-foreground">التكلفة</p><p className="break-words text-lg font-semibold text-primary tabular-nums">{money(finances?.cost)}</p></div></div>
+        {finances && (finances.cost == null || finances.revenue == null) && <p className="mt-3 text-[11px] leading-5 text-muted-foreground">الإجمالي غير متاح عند نقص البيانات أو عدم توفر صلاحية عرضها.</p>}
+        {finances?.cost != null && <p className="mt-3 text-[10px] leading-5 text-muted-foreground">{currentReport.data?.notes.actual}</p>}
+      </Panel>
+      <Panel n={6} title="حالة المزامنة" loading={sync.isLoading} error={!!sync.error}>
+        <div className="flex items-start gap-2"><span className={`mt-1 size-3 shrink-0 rounded-full ${stopped === true ? "bg-destructive" : stopped === false ? "bg-success" : "bg-muted"}`} /><div className="min-w-0"><p className="text-sm font-semibold">{stopped === true ? "تنبيه: المزامنة متوقفة منذ 24 ساعة أو أكثر" : stopped === false ? "آخر مزامنة ناجحة" : "لا توجد بيانات"}</p><p className="mt-2 text-xs leading-6 text-muted-foreground">{dateLabel(sync.data?.lastSuccess)}</p></div></div>
+        <div className="mt-3 space-y-1 border-t border-border pt-2 text-[10px] leading-5 text-muted-foreground"><p>الفواتير: {dateLabel(sync.data?.invoices)}</p><p>المخزون: {dateLabel(sync.data?.stock)}</p></div>
+      </Panel>
+      <Panel n={7} title="أدوية التجهيز" loading={patients.isLoading} error={patientError}>
+        <div className="flex items-center justify-between gap-2"><div><p className="font-mono text-3xl font-bold text-primary">{fmt(preparationReport.groups.length)}</p><p className="mt-1 text-xs text-muted-foreground">أصناف مطلوبة اليوم وخلال 3 أيام</p></div><ChevronLeft className="size-5 text-muted-foreground" /></div>
+        <div className="mt-3 border-t border-border pt-3"><PhifPreparationList rows={patients.data || []} preparation={preparation} from={today} to={until} /></div>
+      </Panel>
     </div>
-  );
+  </div></div>;
 }

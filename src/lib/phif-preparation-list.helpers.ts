@@ -1,10 +1,8 @@
 import type { PhifMedicationProfileItem } from "./phif-invoices.functions";
 import type { PhifPreparationSummary } from "./phif-preparation.helpers";
-import { ACTUAL_UNITS, actualSourceUnit, actualUnit, type ActualUnit } from "./actual-units.helpers";
+import { ACTUAL_UNITS, actualUnit, type ActualUnit } from "./actual-units.helpers";
 import { normalizeActiveIngredient } from "./medication-normalize";
 import { REPORT_IDENTITY_REASONS, reportForm, reportSettingKey, reportStrength, resolveReportIdentities } from "./report-medication-evidence.helpers";
-import { reportSupplierUnit } from "./report-supplier-units.helpers";
-import { normalizeSupplierUnit } from "./phif-supplier-quick-cost.helpers";
 
 export type PreparationItem = {
   id: string; name: string; strength: string; form: string; dueDate: string; identityComplete: boolean;
@@ -21,12 +19,12 @@ export type PreparationPatient = {
 };
 export type PreparationMember = {
   key: string; patientId: string; name: string; card: string | null; items: PreparationItem[];
-  boxes: number | null; knownBoxes: number; knownItemCount: number; unresolvedCount: number;
+  boxes: number | null; knownBoxes: number; knownItemCount: number; unresolvedCount: number; unitQuantities: Partial<Record<ActualUnit | "unit", number>>; missingQuantityCount: number;
 };
 export type PreparationGroup = {
   key: string; name: string; strength: string; form: string;
   itemCount: number; beneficiaries: PreparationMember[];
-  boxes: number | null; knownBoxes: number; knownItemCount: number; unresolvedCount: number; partialCount: number;
+  boxes: number | null; knownBoxes: number; knownItemCount: number; unresolvedCount: number; partialCount: number; unitQuantities: Partial<Record<ActualUnit | "unit", number>>; missingQuantityCount: number;
 };
 
 function recordedNumber(value: unknown) {
@@ -38,7 +36,7 @@ function packageCount(values: unknown[]) {
   const present = values.filter(v => v != null && v !== "");
   const numbers = present.map(recordedNumber);
   const valid = numbers.every(n => n !== null && Number.isSafeInteger(n) && n > 0);
-  return { value: valid && numbers.length && new Set(numbers).size === 1 ? numbers[0]! : null,
+  return { value: valid && numbers.length && new Set(numbers).size === 1 ? numbers[0] ?? null : null,
     conflict: !valid || new Set(numbers).size > 1 };
 }
 
@@ -99,7 +97,7 @@ export function buildPreparationItems(
     const name = m.active_ingredient || m.brand || "اسم الصنف غير مسجل";
     const base: PreparationItem = { id: m.identity_key, name, strength: m.strength || "", form,
       identityComplete: Boolean((m.active_ingredient || m.brand)?.trim() && m.strength?.trim() && form),
-      dueDate: m.next_due_date!, latestDate: m.latest_dispensing_date,
+      dueDate: m.next_due_date ?? "", latestDate: m.latest_dispensing_date,
       sourceItemIds: [...new Set<string>(latest.map(row => row.id).filter(Boolean))],
       scientificName: m.active_ingredient || null,
       sourceProductIds: [...new Set<string>(latest.map(row => row.phif_item_id).filter(Boolean).map(String))],
@@ -119,60 +117,53 @@ export function buildPreparationItems(
         s.supplier_quantity_unit ?? null, s.supplier_unit_exceptions?.[row.phif_invoice_id] ?? null]))).size > 1;
       const setting = conflict ? null : candidates[0];
       const quantity = recordedNumber(row.quantity);
-      const recorded = [row.metadata?.quantity_unit, row.metadata?.quantityUnit, row.metadata?.unit,
-        row.phif_financial_fields?.quantity_unit, row.phif_financial_fields?.quantityUnit, row.phif_financial_fields?.unit]
-        .filter(v => v != null && String(v).trim() !== "")
-        .map(v => actualUnit(v) || actualUnit(normalizeSupplierUnit(v)));
-      let evidence = recorded.length && (recorded.some(v => !v) || new Set(recorded).size > 1)
-        ? { unit: null, issue: "conflict" }
-        : row.source_classification === "phif-supplier" ? reportSupplierUnit(row, setting) : actualSourceUnit(row);
-      // Accept a documented alias understood by the shared unit dictionary, never a form guess.
-      if (evidence.issue === "unknown" && recorded.length && recorded[0]
-        && !setting?.supplier_unit_exceptions?.[row.phif_invoice_id]) evidence = { unit: recorded[0], issue: null };
-      const unit = evidence.unit;
+      // Preparation only: PHIF last dispensing quantities always represent minor units.
+      // Do not reuse report/Supplier price-unit exceptions for this convention.
+      const formUnit = actualUnit(form);
+      const unit = formUnit && !["box", "strip"].includes(formUnit) ? formUnit : null;
       const meta = row.metadata || {};
       const pack = packageCount([meta.package_quantity, meta.packageQuantity, setting?.units_per_box]);
-      const strips = packageCount([meta.strips_quantity, meta.stripsQuantity]);
-      const packageUnit = actualUnit(setting?.base_unit) || actualUnit(form);
-      let issue = conflict ? "تعريفات العبوة المحفوظة متعارضة" : quantity === null ? "الكمية غير مسجلة أو غير صالحة"
-        : evidence.issue ? "وحدة الكمية غير موثقة أو متعارضة" : pack.conflict ? "بيانات العبوة متعارضة أو غير صالحة"
-        : !pack.value || !packageUnit ? "حجم العبوة أو وحدة محتواها يحتاج تحديدًا"
-        : actualUnit(form) && packageUnit !== actualUnit(form) ? "وحدة محتوى العبوة تختلف عن الشكل الموثق" : null;
-      let boxes: number | null = null;
-      if (!issue && quantity !== null && pack.value) {
-        if (unit === "box") boxes = quantity;
-        else if (unit === packageUnit) boxes = quantity / pack.value;
-        else if (unit === "strip" && (packageUnit === "tablet" || packageUnit === "capsule")
-          && !strips.conflict && strips.value && pack.value % strips.value === 0) boxes = quantity / strips.value;
-        else issue = "تحويل وحدة الكمية إلى العلب غير موثق";
-      }
-      return { quantity, unit, size: pack.value, packageUnit, boxes, issue };
+      const packageUnit = unit;
+      const size = conflict || pack.conflict ? null : pack.value;
+      const issue = quantity === null ? "آخر صرف بدون كمية مسجلة"
+        : !size ? "حجم العبوة غير معروف؛ تُعرض الكمية بالوحدة الصغرى" : null;
+      const boxes = quantity !== null && size ? quantity / size : null;
+      return { quantity, unit, size, packageUnit, boxes, issue };
     });
     const units = new Set(conversions.map(c => c.unit)), sizes = new Set(conversions.map(c => c.size));
     const issue = conversions.find(c => c.issue)?.issue || (units.size > 1 || sizes.size > 1 ? "وحدات أو عبوات بنود آخر فاتورة متعارضة" : null);
     return { ...base, quantity: conversions.every(c => c.quantity !== null) && units.size === 1
-      ? conversions.reduce((sum, c) => sum + c.quantity!, 0) : null,
+      ? conversions.reduce((sum, c) => sum + (c.quantity ?? 0), 0) : null,
       quantityUnit: units.size === 1 ? conversions[0].unit : null,
       packageSize: sizes.size === 1 ? conversions[0].size : null, packageUnit: conversions[0].packageUnit,
-      lastDispensingBoxes: issue ? null : conversions.reduce((sum, c) => sum + c.boxes!, 0), issue };
+      lastDispensingBoxes: issue ? null : conversions.reduce((sum, c) => sum + (c.boxes ?? 0), 0), issue };
   });
 }
 
 export function preparationEstimatedBoxes(item: PreparationItem) {
   const quantity = recordedNumber(item.quantity), pack = packageCount([item.packageSize]);
-  const unit = actualUnit(item.quantityUnit), base = actualUnit(item.packageUnit);
-  if (item.issue) return { boxes: null, issue: item.issue };
-  if (quantity === null || !unit || !base || !pack.value || pack.conflict)
-    return { boxes: null, issue: "كمية آخر صرف أو وحدتها أو حجم العبوة يحتاج تحديدًا" };
-  const boxes = item.lastDispensingBoxes;
-  if (typeof boxes !== "number" || !Number.isFinite(boxes) || boxes < 0)
-    return { boxes: null, issue: "تحويل آخر كمية صرف إلى العلب غير موثق" };
-  return { boxes, issue: null };
+  if (quantity === null) return { boxes: null, issue: "آخر صرف بدون كمية مسجلة" };
+  if (!pack.value || pack.conflict) return { boxes: null, issue: "حجم العبوة غير معروف؛ تُعرض الكمية بالوحدة الصغرى" };
+  return { boxes: quantity / pack.value, issue: null };
 }
 
-export function preparationTotalLabel(summary: { boxes: number | null; knownBoxes: number; knownItemCount: number }) {
-  if (summary.boxes !== null) return `${preparationNumber(summary.boxes)} علبة تقديرية`;
-  return summary.knownItemCount > 0 ? `${preparationNumber(summary.knownBoxes)} علبة تقديرية؛ الإجمالي غير مكتمل` : "يحتاج تحديد";
+export function preparationQuantityLabel(item: PreparationItem) {
+  const quantity = recordedNumber(item.quantity);
+  if (quantity === null) return "آخر صرف بدون كمية مسجلة";
+  const { boxes } = preparationEstimatedBoxes(item);
+  return boxes === null ? `${preparationNumber(quantity)} ${preparationUnitLabel(item.quantityUnit)}`
+    : `${preparationNumber(boxes)} علبة`;
+}
+
+export function preparationTotalLabel(summary: { boxes: number | null; knownBoxes: number; knownItemCount: number;
+  unitQuantities?: Partial<Record<ActualUnit | "unit", number>>; missingQuantityCount?: number }) {
+  const parts: string[] = [];
+  if (summary.knownItemCount > 0) parts.push(`${preparationNumber(summary.knownBoxes)} علبة تقديرية`);
+  for (const [unit, quantity] of Object.entries(summary.unitQuantities || {})) {
+    if (quantity !== undefined) parts.push(`${preparationNumber(quantity)} ${preparationUnitLabel(unit === "unit" ? null : unit as ActualUnit)}`);
+  }
+  if (summary.missingQuantityCount) parts.push("آخر صرف بدون كمية مسجلة");
+  return parts.join(" + ") || "آخر صرف بدون كمية مسجلة";
 }
 
 // Ignore Latin word spacing only for an explicitly scientific name; keep chemical separators.
@@ -240,13 +231,15 @@ export function groupPreparationItems(rows: PreparationPatient[], preparation: M
     for (const item of row.phif_preparation_items || []) {
       if (!dates.has(item.dueDate) || seenItems.has(`${row.patient_id}:${item.id}`)) continue;
       seenItems.add(`${row.patient_id}:${item.id}`); includedCount++;
-      const { name, strength, form, complete } = identities.get(item)!;
+      const identity = identities.get(item);
+      if (!identity) continue;
+      const { name, strength, form, complete } = identity;
       const key = JSON.stringify([name, strength, form, ...(!complete ? [row.patient_id, item.id] : [])]);
       const group = groups.get(key) || { key, name: item.name, strength: item.strength, form,
-        itemCount: 0, beneficiaries: [], boxes: 0, knownBoxes: 0, knownItemCount: 0, unresolvedCount: 0, partialCount: 0 };
+        itemCount: 0, beneficiaries: [], boxes: 0, knownBoxes: 0, knownItemCount: 0, unresolvedCount: 0, partialCount: 0, unitQuantities: {}, missingQuantityCount: 0 };
       const card = row.insurance_card_number?.trim() || null, personKey = card ? `card:${card}` : `patient:${row.patient_id}`;
       let person = group.beneficiaries.find(p => p.key === personKey);
-      if (!person) { person = { key: personKey, patientId: row.patient_id, name: row.patient_name, card, items: [], boxes: 0, knownBoxes: 0, knownItemCount: 0, unresolvedCount: 0 }; group.beneficiaries.push(person); }
+      if (!person) { person = { key: personKey, patientId: row.patient_id, name: row.patient_name, card, items: [], boxes: 0, knownBoxes: 0, knownItemCount: 0, unresolvedCount: 0, unitQuantities: {}, missingQuantityCount: 0 }; group.beneficiaries.push(person); }
       group.itemCount++;
       if (item.sourceItemIds.length && person.items.some(previous => previous.dueDate === item.dueDate
         && JSON.stringify([...previous.sourceItemIds].sort()) === JSON.stringify([...item.sourceItemIds].sort()))) {
@@ -256,7 +249,16 @@ export function groupPreparationItems(rows: PreparationPatient[], preparation: M
       if (item.lastDispensingPartial) group.partialCount++;
       // Use only the server-verified invoice conversion, not legacy required-quantity totals.
       const { boxes } = preparationEstimatedBoxes(item);
-      if (boxes === null) { group.boxes = null; person.boxes = null; group.unresolvedCount++; person.unresolvedCount++; }
+      if (boxes === null) {
+        group.boxes = null; person.boxes = null; group.unresolvedCount++; person.unresolvedCount++;
+        const quantity = recordedNumber(item.quantity);
+        if (quantity === null) { group.missingQuantityCount++; person.missingQuantityCount++; }
+        else {
+          const unit = item.quantityUnit && !["box", "strip"].includes(item.quantityUnit) ? item.quantityUnit : "unit";
+          group.unitQuantities[unit] = (group.unitQuantities[unit] || 0) + quantity;
+          person.unitQuantities[unit] = (person.unitQuantities[unit] || 0) + quantity;
+        }
+      }
       else { group.knownBoxes += boxes; person.knownBoxes += boxes; group.knownItemCount++; person.knownItemCount++;
         if (group.boxes !== null) group.boxes += boxes;
         if (person.boxes !== null) person.boxes += boxes; }
@@ -272,6 +274,6 @@ export function groupPreparationItems(rows: PreparationPatient[], preparation: M
 export function preparationNumber(value: number) {
   if (value > 0 && value < 0.000001) return "< 0.000001";
   const rounded = Number(value.toFixed(6));
-  return `${Math.abs(value - rounded) > 1e-9 ? "≈ " : ""}${new Intl.NumberFormat("ar-LY", { maximumFractionDigits: 6 }).format(rounded)}`;
+  return `${Math.abs(value - rounded) > 1e-9 ? "≈ " : ""}${new Intl.NumberFormat("ar-LY-u-nu-latn", { maximumFractionDigits: 6 }).format(rounded)}`;
 }
-export const preparationUnitLabel = (unit: ActualUnit | null) => unit ? ACTUAL_UNITS[unit] : "وحدة غير موثقة";
+export const preparationUnitLabel = (unit: ActualUnit | null) => unit ? ACTUAL_UNITS[unit] : "وحدة";

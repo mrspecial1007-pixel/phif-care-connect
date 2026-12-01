@@ -11,7 +11,7 @@ export const Route = createFileRoute("/management")({
 function ManagementPage() {
   const location = useLocation();
   const items = [
-    { to: "/management/cockpit", title: "لوحة القيادة", desc: "لوحات مؤشرات مدمجة بتصميم داكن (بيانات تجريبية)", icon: Gauge },
+    { to: "/management/cockpit", title: "لوحة القيادة", desc: "الاستحقاقات والصرف والتجهيز وحالة المزامنة", icon: Gauge },
     { to: "/management/analytics", title: "PHIF Analytics", desc: "التحليلات الدوائية: مؤشرات ورسوم الصرف حسب المادة العلمية", icon: Activity },
     { to: "/management/reports", title: "التقارير", desc: "تقارير الصرف والفواتير المحفوظة", icon: BarChart3 },
     { to: "/management/treasury", title: "خزينة الصرف", desc: "قيم الصرف Actual وPHIF دون افتراض تحصيل نقدي", icon: BriefcaseBusiness },
