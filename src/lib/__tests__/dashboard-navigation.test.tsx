@@ -47,11 +47,12 @@ describe("dashboard restoration is scoped to a history entry", () => {
     expect(canReturnToDashboard(origin, scope, "patient", 5)).toBe(false);
     expect(canReturnToDashboard(null, scope, "patient", 3)).toBe(false);
   });
-  it("renders the number and estimated description separately, keeping incomplete and unknown labels", () => {
+  it("renders combined preparation quantities and explicit missing-quantity labels", () => {
     const html = renderToStaticMarkup(<PreparationTotal summary={{ boxes: 2, knownBoxes: 2, knownItemCount: 1 }} />);
-    expect(html).toContain("<bdi>2</bdi>"); expect(html).toContain("تقديري من آخر صرف");
-    const partial = renderToStaticMarkup(<PreparationTotal summary={{ boxes: null, knownBoxes: 1.5, knownItemCount: 1 }} />);
-    expect(partial).toContain("الإجمالي غير مكتمل");
-    expect(renderToStaticMarkup(<PreparationTotal summary={{ boxes: null, knownBoxes: 0, knownItemCount: 0 }} />)).toContain("يحتاج تحديد");
+    expect(html).toContain("2 علبة تقديرية"); expect(html).toContain("من آخر صرف");
+    const partial = renderToStaticMarkup(<PreparationTotal summary={{ boxes: null, knownBoxes: 1.5, knownItemCount: 1, unitQuantities: { tablet: 45 } }} />);
+    const decimal = new Intl.NumberFormat("ar-LY-u-nu-latn", { maximumFractionDigits: 6 }).format(1.5);
+    expect(partial).toContain(`${decimal} علبة تقديرية + 45 قرص`);
+    expect(renderToStaticMarkup(<PreparationTotal summary={{ boxes: null, knownBoxes: 0, knownItemCount: 0, missingQuantityCount: 1 }} />)).toContain("آخر صرف بدون كمية مسجلة");
   });
 });

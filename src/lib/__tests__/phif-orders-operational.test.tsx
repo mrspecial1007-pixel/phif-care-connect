@@ -1,11 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { defaultOperationalOrdersFilters as filters, orderStage, orderStageDuration, ordersView, ordersExportRows, type OrderLine, type PhifOrdersReport } from "../phif-orders.helpers";
 import { ordersLineSchema } from "../phif-orders-snapshot.helpers";
 import { ordersFilterLabel } from "../phif-orders-export";
 import { OrdersPage } from "@/routes/management.orders";
+import { renderExpandedOrdersCard } from "./helpers/render-orders-card";
 
 const now = Date.parse("2026-11-26T12:00:00Z");
+const clients: QueryClient[] = [];
+afterEach(() => { for (const client of clients.splice(0)) client.clear(); });
 function line(id: string, stage: OrderLine["fulfillmentStage"], patch: Partial<OrderLine> = {}): OrderLine {
   return { id, medicine: `MEDICINE-${id} / TABS / 20MG`, batch: `B-${id}`, batchId: id,
     supplier: "Supplier", approval: "approved", approvedQuantity: 10, quantityMissing: false,
@@ -86,10 +90,24 @@ describe("operational orders display", () => {
     expect(ordersFilterLabel(filters)).toContain("جاهز للاستلام");
   });
   it("renders the default ready card with distinct quantities and dates without showing other-stage cards", () => {
-    const html = renderToStaticMarkup(<OrdersPage />);
+    const client = new QueryClient();
+    clients.push(client);
+    const html = renderToStaticMarkup(<QueryClientProvider client={client}><OrdersPage /></QueryClientProvider>);
     expect(html).toContain("MEDICINE-1");
     for (const id of [2, 3, 4, 5, 6]) expect(html).not.toContain(`MEDICINE-${id}`);
-    for (const label of ["الكمية المطلوبة", "الكمية المحددة من المورد", "موافقة المورد:", "تسليم المورد:", "متوسط مدة الاستلام الفعلية", "قيد التوصيل"]) expect(html).toContain(label);
+    expect(html).toContain('aria-expanded="false"');
+    for (const label of ["الكمية:", "B-1", "ORD_10972", "متوسط مدة الاستلام الفعلية", "قيد التوصيل"]) expect(html).toContain(label);
+    expect(html).not.toContain("الكمية المطلوبة");
+    const expanded = renderExpandedOrdersCard(client, "MEDICINE-1 / TABS / 20MG");
+    expect(expanded).toContain('aria-expanded="true"');
+    for (const label of ["الكمية المطلوبة", "الكمية المحددة من المورد", "موافقة المورد:", "تسليم المورد:"]) expect(expanded).toContain(label);
+    expect(expanded).toMatch(/الكمية المطلوبة<strong[^>]*>20<\/strong>/);
+    expect(expanded).toMatch(/الكمية المحددة من المورد<strong[^>]*>10<\/strong>/);
+    for (const date of ["2026-11-16T09:00:00Z", "2026-11-22T09:00:00Z"]) {
+      expect(expanded).toContain(new Date(date).toLocaleDateString("ar-LY", { timeZone: "Africa/Tripoli" }));
+    }
+    for (const id of [2, 3, 4, 5, 6]) expect(expanded).not.toContain(`MEDICINE-${id}`);
     expect(html).not.toContain("تأكيد استلام الصيدلية:");
+    expect(expanded).not.toContain("تأكيد استلام الصيدلية:");
   });
 });

@@ -10,6 +10,7 @@ import { readPhifOrders } from "../phif-orders.server";
 import { buildOrdersPdf, buildOrdersWorkbook, orderDateLabel, ordersPeriodLabel } from "../phif-orders-export";
 import { bindItemsAnalyticsSessionCache, itemsAnalyticsScope } from "../items-analytics-cache.helpers";
 import { ordersStorageIdentity, signOrdersSnapshot } from "../phif-orders-snapshot.server";
+import { renderExpandedOrdersCard } from "./helpers/render-orders-card";
 
 const session = { unlocked: true, pharmacy: { id: "tiryaq" }, user: { id: "admin", role: "admin", permissions: {} } };
 vi.mock("@/lib/queries", () => ({ useSession: () => ({ data: session, error: null }) }));
@@ -131,8 +132,14 @@ describe("PHIF order monitoring reads and exports", () => {
     c.setQueryData(key, saved(data));
     const render = () => renderToStaticMarkup(<QueryClientProvider client={c}><OrdersPage /></QueryClientProvider>);
     const html = render();
-    for (const text of ["متابعة طلبيات PHIF", "قيد الانتظار", "جاهزة للاستلام", "أصناف مستلمة", "00123", "مدة الانتظار المستمرة منذ موافقة المورد", "غير موثقة"])
+    for (const text of ["متابعة طلبيات PHIF", "قيد الانتظار", "جاهزة للاستلام", "أصناف مستلمة", "00123"])
       expect(html).toContain(text);
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("مدة الانتظار المستمرة منذ موافقة المورد");
+    const expanded = renderExpandedOrdersCard(c, data.orders[0].lines[0].medicine);
+    expect(expanded).toContain('aria-expanded="true"');
+    for (const text of ["مدة الانتظار المستمرة منذ موافقة المورد", "غير موثقة", "الكمية المطلوبة", "الكمية المحددة من المورد"])
+      expect(expanded).toContain(text);
     expect(html).not.toContain("جارٍ قراءة الطلبات وتفاصيلها");
     expect(html).toContain("انتهت جلسة PHIF، البيانات المعروضة من آخر مزامنة");
     expect(html).toContain("آخر مزامنة ناجحة");
