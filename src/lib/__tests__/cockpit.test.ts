@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { cockpitPatientLists, cockpitSyncStopped } from "../cockpit.helpers";
-import type { PatientStatusRow } from "../queries";
 
 describe("cockpit saved-data rules", () => {
   it("warns after 24 hours without a successful sync", () => {
@@ -12,7 +11,7 @@ describe("cockpit saved-data rules", () => {
   it("includes today through three days and retains phone numbers", () => {
     const row = (id: string, due: string) => ({ patient_id: id, patient_name: id,
       phone: "0912345678", next_due_date: due, tracks: [], is_archived: false,
-      is_follow_up_suspended: false }) as PatientStatusRow;
+      is_follow_up_suspended: false });
     const result = cockpitPatientLists([row("today", "2026-11-27"), row("3days", "2026-11-30"),
       row("later", "2026-12-01"), row("late", "2026-11-26"),
       { ...row("suspended", "2026-11-28"), is_follow_up_suspended: true }], "2026-11-27", "2026-11-30");

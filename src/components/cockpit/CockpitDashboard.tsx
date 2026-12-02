@@ -97,7 +97,7 @@ export function CockpitDashboard() {
         {finances?.cost != null && <p className="mt-3 text-[10px] leading-5 text-muted-foreground">{currentReport.data?.notes.actual}</p>}
       </Panel>
       <Panel n={6} title="حالة المزامنة" loading={sync.isLoading} error={!!sync.error}>
-        <div className="flex items-start gap-2"><span className={`mt-1 size-3 shrink-0 rounded-full ${stopped === true ? "bg-destructive" : stopped === false ? "bg-success" : "bg-muted"}`} /><div className="min-w-0"><p className="text-sm font-semibold">{stopped === true ? "تنبيه: المزامنة متوقفة منذ 24 ساعة أو أكثر" : stopped === false ? "آخر مزامنة ناجحة" : "لا توجد بيانات"}</p><p className="mt-2 text-xs leading-6 text-muted-foreground">{dateLabel(sync.data?.lastSuccess)}</p></div></div>
+        <div className="flex items-start gap-2"><span className={`mt-1 size-3 shrink-0 rounded-full ${stopped === true ? "bg-destructive" : stopped === false ? "bg-success" : "bg-muted"}`} /><div className="min-w-0"><p className={`text-sm font-semibold ${stopped === true ? "text-destructive" : "text-foreground"}`}>{stopped === true ? "تنبيه: المزامنة متوقفة منذ 24 ساعة أو أكثر" : stopped === false ? "آخر مزامنة ناجحة" : "لا توجد بيانات"}</p><p className="mt-2 text-xs leading-6 text-muted-foreground">{dateLabel(sync.data?.lastSuccess)}</p></div></div>
         <div className="mt-3 space-y-1 border-t border-border pt-2 text-[10px] leading-5 text-muted-foreground"><p>الفواتير: {dateLabel(sync.data?.invoices)}</p><p>المخزون: {dateLabel(sync.data?.stock)}</p></div>
       </Panel>
       <Panel n={7} title="أدوية التجهيز" loading={patients.isLoading} error={patientError}>

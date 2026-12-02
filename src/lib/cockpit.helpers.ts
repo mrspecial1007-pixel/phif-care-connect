@@ -1,5 +1,7 @@
 import type { PatientStatusRow } from "./queries";
 
+type CockpitPatient = Pick<PatientStatusRow, "patient_id" | "patient_name" | "phone" | "next_due_date" | "tracks" | "is_archived" | "is_follow_up_suspended"> & Pick<Partial<PatientStatusRow>, "phif_due_summaries">;
+
 export const COCKPIT_SYNC_WARNING_HOURS = 24;
 export function cockpitSyncStopped(lastSuccess: string | null, now = Date.now()) {
   if (!lastSuccess || !Number.isFinite(Date.parse(lastSuccess))) return null;
@@ -7,9 +9,9 @@ export function cockpitSyncStopped(lastSuccess: string | null, now = Date.now())
 }
 
 /** Select existing due tracks; do not recalculate medication due dates or cycles. */
-export function cockpitPatientLists(rows: PatientStatusRow[], today: string, until: string) {
+export function cockpitPatientLists(rows: CockpitPatient[], today: string, until: string) {
   const active = rows.filter(row => !row.is_archived && !row.is_follow_up_suspended);
-  const dates = (row: PatientStatusRow) => [...new Set([
+  const dates = (row: CockpitPatient) => [...new Set([
     ...(row.tracks || []).map(track => track.next_due_date),
     ...(row.phif_due_summaries || []).map(track => track.next_due_date),
     row.next_due_date,

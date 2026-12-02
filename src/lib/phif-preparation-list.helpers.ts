@@ -113,8 +113,7 @@ export function buildPreparationItems(
       const key = identities.get(row.id)?.key;
       const candidates = row.source_classification === "phif-supplier"
         ? scoped.filter(s => key && reportSettingKey(s.item_identity) === key) : [];
-      const conflict = new Set(candidates.map(s => JSON.stringify([s.units_per_box, s.base_unit,
-        s.supplier_quantity_unit ?? null, s.supplier_unit_exceptions?.[row.phif_invoice_id] ?? null]))).size > 1;
+      const conflict = new Set(candidates.map(s => s.units_per_box)).size > 1;
       const setting = conflict ? null : candidates[0];
       const quantity = recordedNumber(row.quantity);
       // Preparation only: PHIF last dispensing quantities always represent minor units.

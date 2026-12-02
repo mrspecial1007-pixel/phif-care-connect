@@ -73,7 +73,7 @@ export function PhifPreparationList({ rows, preparation, from, to, state, onStat
         {selected ? <section aria-label="المستفيدون المطلوب تجهيز الصنف لهم" className="min-w-0">
           <div className="border-b py-3">
             <h2 className="break-words text-base font-bold"><bdi>{selected.name}</bdi></h2>
-            <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground"><bdi>{selected.strength}</bdi><span>{selected.form || "الشكل يحتاج تحديدًا"}</span></div>
+            <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground"><bdi>{selected.strength}</bdi><span>{selected.form || "الشكل غير مسجل"}</span></div>
             <p className="mt-2 text-sm">{selected.beneficiaries.length} مستفيد</p>
             <div className="mt-1"><PreparationTotal summary={selected} /></div>
           </div>
@@ -90,7 +90,7 @@ export function PhifPreparationList({ rows, preparation, from, to, state, onStat
                 return <div key={`${item.id}:${item.dueDate}:${item.sourceItemIds.join(":")}`} className="space-y-1 text-xs text-muted-foreground">
                 <p>التجهيز التقديري: {preparationQuantityLabel(item)}</p>
                 {estimate.issue && <p className="text-amber-800">{estimate.issue}</p>}
-                <p>آخر كمية صرف مسجلة: {item.quantity === null ? "آخر صرف بدون كمية مسجلة" : `${preparationNumber(item.quantity)} ${preparationUnitLabel(item.quantityUnit)}`}</p>
+                <p>{item.quantity === null ? "آخر صرف بدون كمية مسجلة" : `آخر كمية صرف مسجلة: ${preparationNumber(item.quantity)} ${preparationUnitLabel(item.quantityUnit)}`}</p>
                 {item.packageSize !== null && <p>عبوة آخر صرف: {item.packageSize} {preparationUnitLabel(item.packageUnit)}</p>}
                 <p>الاستحقاق: <bdi>{item.dueDate}</bdi>{item.latestDate && <> · آخر صرف: <bdi>{item.latestDate}</bdi></>}</p>
                 <p className="text-amber-800">{item.lastDispensingPartial
@@ -105,7 +105,7 @@ export function PhifPreparationList({ rows, preparation, from, to, state, onStat
               <button type="button" onClick={() => change(v => ({ ...v, selectedKey: group.key, detailScrollTop: 0 }))} className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 text-right focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
                 <div className="min-w-0">
                   <h2 className="break-words text-sm font-semibold leading-6"><bdi>{group.name}</bdi></h2>
-                  <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground"><bdi>{group.strength || "التركيز يحتاج تحديدًا"}</bdi><span>{group.form || "الشكل يحتاج تحديدًا"}</span></div>
+                  <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground"><bdi>{group.strength || "التركيز غير مسجل"}</bdi><span>{group.form || "الشكل غير مسجل"}</span></div>
                   <p className="mt-1 text-xs">{group.beneficiaries.length} مستفيد · {group.itemCount} صنف مستحق</p>
                 </div>
                 <div className="flex max-w-32 items-center gap-1 text-teal-800">
