@@ -3,7 +3,7 @@ import { ArrowRight, ChevronLeft, ClipboardList, Search } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { groupPreparationItems, preparationNumber, preparationUnitLabel, preparationEstimatedBoxes, preparationTotalLabel, type PreparationPatient } from "@/lib/phif-preparation-list.helpers";
+import { groupPreparationItems, preparationNumber, preparationUnitLabel, preparationEstimatedBoxes, preparationQuantityLabel, preparationTotalLabel, type PreparationPatient } from "@/lib/phif-preparation-list.helpers";
 import type { PhifPreparationSummary } from "@/lib/phif-preparation.helpers";
 import { normalizeText } from "@/lib/medication-normalize";
 import { emptyPreparationList, type PreparationListState } from "@/lib/dashboard-navigation.helpers";
@@ -18,12 +18,10 @@ type Props = {
   identityEvidence?: PreparationPatient[];
 };
 
-export function PreparationTotal({ summary }: { summary: { boxes: number | null; knownBoxes: number; knownItemCount: number } }) {
-  const value = summary.boxes ?? (summary.knownItemCount > 0 ? summary.knownBoxes : null);
-  return <div aria-label={preparationTotalLabel(summary)} className="space-y-1 text-left text-teal-800">
-    <div className="text-lg font-bold leading-6">{value === null ? "يحتاج تحديد" : <><bdi>{preparationNumber(value)}</bdi> علبة</>}</div>
-    {value !== null && <p className="text-xs font-normal leading-5">تقديري من آخر صرف</p>}
-    {summary.boxes === null && summary.knownItemCount > 0 && <p className="text-xs font-normal text-amber-800">الإجمالي غير مكتمل</p>}
+export function PreparationTotal({ summary }: { summary: Parameters<typeof preparationTotalLabel>[0] }) {
+  return <div className="text-left text-primary">
+    <div className="break-words text-sm font-bold leading-6">{preparationTotalLabel(summary)}</div>
+    <p className="text-xs font-normal leading-5 text-muted-foreground">من آخر صرف</p>
   </div>;
 }
 
@@ -75,10 +73,9 @@ export function PhifPreparationList({ rows, preparation, from, to, state, onStat
         {selected ? <section aria-label="المستفيدون المطلوب تجهيز الصنف لهم" className="min-w-0">
           <div className="border-b py-3">
             <h2 className="break-words text-base font-bold"><bdi>{selected.name}</bdi></h2>
-            <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground"><bdi>{selected.strength}</bdi><span>{selected.form || "الشكل يحتاج تحديدًا"}</span></div>
+            <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground"><bdi>{selected.strength}</bdi><span>{selected.form || "الشكل غير مسجل"}</span></div>
             <p className="mt-2 text-sm">{selected.beneficiaries.length} مستفيد</p>
             <div className="mt-1"><PreparationTotal summary={selected} /></div>
-            {selected.unresolvedCount > 0 && <p className="mt-1 text-xs text-amber-800">كمية {selected.unresolvedCount} حالة تحتاج تحديدًا؛ الإجمالي يشمل الكميات المعروفة فقط.</p>}
           </div>
           <ul className="divide-y">
             {selected.beneficiaries.map(person => <li key={person.key} className="min-w-0 space-y-2 py-3">
@@ -91,9 +88,9 @@ export function PhifPreparationList({ rows, preparation, from, to, state, onStat
               {person.items.map(item => {
                 const estimate = preparationEstimatedBoxes(item);
                 return <div key={`${item.id}:${item.dueDate}:${item.sourceItemIds.join(":")}`} className="space-y-1 text-xs text-muted-foreground">
-                <p>التجهيز التقديري: {estimate.boxes === null ? "يحتاج تحديد" : `${preparationNumber(estimate.boxes)} علبة`}</p>
+                <p>التجهيز التقديري: {preparationQuantityLabel(item)}</p>
                 {estimate.issue && <p className="text-amber-800">{estimate.issue}</p>}
-                <p>آخر كمية صرف مسجلة: {item.quantity === null ? "غير محدد" : `${preparationNumber(item.quantity)} ${preparationUnitLabel(item.quantityUnit)}`}</p>
+                <p>{item.quantity === null ? "آخر صرف بدون كمية مسجلة" : `آخر كمية صرف مسجلة: ${preparationNumber(item.quantity)} ${preparationUnitLabel(item.quantityUnit)}`}</p>
                 {item.packageSize !== null && <p>عبوة آخر صرف: {item.packageSize} {preparationUnitLabel(item.packageUnit)}</p>}
                 <p>الاستحقاق: <bdi>{item.dueDate}</bdi>{item.latestDate && <> · آخر صرف: <bdi>{item.latestDate}</bdi></>}</p>
                 <p className="text-amber-800">{item.lastDispensingPartial
@@ -108,13 +105,12 @@ export function PhifPreparationList({ rows, preparation, from, to, state, onStat
               <button type="button" onClick={() => change(v => ({ ...v, selectedKey: group.key, detailScrollTop: 0 }))} className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 text-right focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
                 <div className="min-w-0">
                   <h2 className="break-words text-sm font-semibold leading-6"><bdi>{group.name}</bdi></h2>
-                  <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground"><bdi>{group.strength || "التركيز يحتاج تحديدًا"}</bdi><span>{group.form || "الشكل يحتاج تحديدًا"}</span></div>
+                  <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground"><bdi>{group.strength || "التركيز غير مسجل"}</bdi><span>{group.form || "الشكل غير مسجل"}</span></div>
                   <p className="mt-1 text-xs">{group.beneficiaries.length} مستفيد · {group.itemCount} صنف مستحق</p>
                 </div>
                 <div className="flex max-w-32 items-center gap-1 text-teal-800">
                   <div className="text-left">
                     <PreparationTotal summary={group} />
-                    {group.unresolvedCount > 0 && <p className="mt-1 text-xs font-normal text-muted-foreground">{group.unresolvedCount} كمية تحتاج تحديدًا</p>}
                     {group.partialCount > 0 && <p className="mt-1 text-xs font-normal text-amber-800">{group.partialCount} حالة بفواتير صرف جزئي</p>}
                   </div><ChevronLeft className="size-4 shrink-0" />
                 </div>

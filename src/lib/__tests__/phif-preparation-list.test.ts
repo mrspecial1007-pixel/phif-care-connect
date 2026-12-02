@@ -44,10 +44,10 @@ describe("read-only preparation quantities from saved invoice data", () => {
     const item = project([source({ quantity: 0 })]).details[0];
     expect(item.lastDispensingBoxes).toBe(0); expect(preparationEstimatedBoxes(item).boxes).toBe(0);
   });
-  it("does not infer a dispensing unit from tablet form, quantity 30, or a purchase-price unit", () => {
+  it("uses minor units for last PHIF dispensing irrespective of price-unit metadata", () => {
     const { details } = project([source({ quantity: 30, metadata: { dosage_form: "tablet", package_quantity: 30 },
       phif_financial_fields: { unit_purchase_price: 24, unit: null, internal_purchase_price_basis: { unit: "TAB" } } })]);
-    expect(details[0]).toMatchObject({ lastDispensingBoxes: null, quantityUnit: null, quantity: 30 });
+    expect(details[0]).toMatchObject({ lastDispensingBoxes: 1, quantityUnit: "tablet", quantity: 30 });
   });
   it("does not assume every pack has 30 units or use strength as a pack size", () => {
     expect(project([source({ metadata: { dosage_form: "tablet", quantity_unit: "TAB" }, strength: "5/1000MG" })]).details[0])
@@ -60,27 +60,27 @@ describe("read-only preparation quantities from saved invoice data", () => {
     expect(JSON.stringify(rows)).toBe(before);
     expect(project(rows, [invoice], [{ ...setting, pharmacy_id: "andalus" }]).details[0].lastDispensingBoxes).toBeNull();
   });
-  it("respects a documented invoice-unit exception instead of assuming tablets", () => {
-    const rows = [source({ quantity: 1, metadata: { dosage_form: "tablet" } })];
-    expect(project(rows, [invoice], [{ ...setting, supplier_unit_exceptions: { invoice: "box" } }]).details[0].lastDispensingBoxes).toBe(1);
-    expect(project(rows, [invoice], [{ ...setting, supplier_unit_exceptions: { invoice: "unknown" } }]).details[0].lastDispensingBoxes).toBeNull();
-    expect(project([source()], [invoice], [{ ...setting, supplier_unit_exceptions: { invoice: "box" } }]).details[0].lastDispensingBoxes).toBeNull();
+  it("does not apply reporting unit exceptions to preparation minor-unit quantities", () => {
+    const rows = [source({ quantity: 30, metadata: { dosage_form: "tablet" } })];
+    for (const unit of ["box", "strip", "unknown"]) {
+      expect(project(rows, [invoice], [{ ...setting, supplier_unit_exceptions: { invoice: unit } }]).details[0].lastDispensingBoxes).toBe(1);
+    }
   });
   it("never applies a Supplier definition to Actual", () => {
     expect(project([source({ source_classification: "actual-supplier", metadata: {} })], [invoice], [setting]).details[0])
-      .toMatchObject({ lastDispensingBoxes: null, quantityUnit: null, packageSize: null });
+      .toMatchObject({ lastDispensingBoxes: null, quantityUnit: "tablet", packageSize: null });
   });
-  it("requires documented strip counts and supports pens, vials, and partial boxes", () => {
+  it("divides minor-unit quantities by pack size regardless of imported strip labels", () => {
     const strip = { dosage_form: "tablet", quantity_unit: "STRIP", package_quantity: 30, strips_quantity: 3 };
-    expect(project([source({ quantity: 2, metadata: strip })]).details[0].lastDispensingBoxes).toBeCloseTo(2 / 3);
-    expect(project([source({ quantity: 2, metadata: { ...strip, strips_quantity: null } })]).details[0].lastDispensingBoxes).toBeNull();
+    expect(project([source({ quantity: 2, metadata: strip })]).details[0].lastDispensingBoxes).toBeCloseTo(2 / 30);
+    expect(project([source({ quantity: 2, metadata: { ...strip, strips_quantity: null } })]).details[0].lastDispensingBoxes).toBeCloseTo(2 / 30);
     for (const form of ["pen", "vial", "capsule", "inhaler"]) {
       expect(project([source({ quantity: 1, metadata: { dosage_form: form, quantity_unit: form, package_quantity: 5 } })]).details[0].lastDispensingBoxes).toBe(0.2);
     }
   });
-  it("rejects conflicting pack sizes and explicit unit conflicts", () => {
+  it("rejects conflicting pack sizes but treats PHIF quantities as minor units", () => {
     expect(project([source()], [invoice], [{ ...setting, units_per_box: 28 }]).details[0].lastDispensingBoxes).toBeNull();
-    expect(project([source({ metadata: { dosage_form: "tablet", quantity_unit: "TAB", unit: "BOX", package_quantity: 30 } })]).details[0].lastDispensingBoxes).toBeNull();
+    expect(project([source({ metadata: { dosage_form: "tablet", quantity_unit: "TAB", unit: "BOX", package_quantity: 30 } })]).details[0].lastDispensingBoxes).toBe(1.5);
   });
   it("excludes stopped items and does not expose costs or raw imported metadata", () => {
     expect(project([source()], [invoice], [], true).details).toEqual([]);
@@ -120,27 +120,28 @@ describe("preparation estimates use only verified last-dispensing conversions", 
     expect(project([source({ id: "old-line", phif_invoice_id: "old" }), source()], [old, invoice]).details[0].lastDispensingPartial).toBeNull();
     expect(project([source()], [{ ...invoice, status: " Partial " }]).details[0].lastDispensingPartial).toBe(true);
   });
-  it("does not use known totals when original quantities, units or documented package sizes are missing", () => {
-    for (const patch of [{ quantity: null }, { quantity: -1 }, { quantityUnit: null }, { packageSize: null },
-      { packageSize: 0 }, { packageUnit: null }, { lastDispensingBoxes: null },
-      { lastDispensingBoxes: Number.POSITIVE_INFINITY }, { lastDispensingBoxes: -1 }, { issue: "conflict" }]) {
+  it("requires recorded minor quantity and a positive pack size, not legacy conversions", () => {
+    for (const patch of [{ quantity: null }, { quantity: -1 }, { packageSize: null }, { packageSize: 0 }]) {
       expect(preparationEstimatedBoxes(dto(patch)).boxes).toBeNull();
     }
+    for (const patch of [{ quantityUnit: null }, { packageUnit: null }, { lastDispensingBoxes: null }, { issue: "old unit conflict" }]) {
+      expect(preparationEstimatedBoxes(dto(patch)).boxes).toBe(1.5);
+    }
   });
-  it("ignores legacy required-quantity values and never mixes them into a dispensing estimate", () => {
-    const item = { ...dto({ quantity: 15, lastDispensingBoxes: 0.5 }), boxes: 100,
+  it("ignores legacy required-quantity values and preserves the last recorded minor quantity", () => {
+    const item = { ...dto({ quantity: 15, lastDispensingBoxes: 100 }), boxes: 100,
       requirement: { quantity: 3000, unitsPerBox: 30 } };
     const row = person("1", [item]);
     expect(groupPreparationItems([row], buildPhifPreparationIndex([row], "2026-10-29", "2026-10-29")).groups[0].boxes).toBe(0.5);
-    expect(preparationEstimatedBoxes({ ...item, lastDispensingBoxes: undefined } as any).boxes).toBeNull();
+    expect(preparationEstimatedBoxes({ ...item, lastDispensingBoxes: undefined } as any).boxes).toBe(0.5);
   });
   it("shows only the known subtotal with an explicit incomplete label in either row order", () => {
-    const rows = [person("1"), person("2", [dto({ quantityUnit: null, lastDispensingBoxes: null, sourceItemIds: ["b"] })])];
+    const rows = [person("1"), person("2", [dto({ packageSize: null, lastDispensingBoxes: null, sourceItemIds: ["b"] })])];
     for (const ordered of [rows, [...rows].reverse()]) {
       const group = groupPreparationItems(ordered, buildPhifPreparationIndex(ordered, "2026-10-29", "2026-10-29")).groups[0];
       expect(group).toMatchObject({ boxes: null, knownBoxes: 1.5, knownItemCount: 1, unresolvedCount: 1 });
       expect(group.beneficiaries).toHaveLength(2);
-      expect(preparationTotalLabel(group)).toBe(`${preparationNumber(1.5)} علبة تقديرية؛ الإجمالي غير مكتمل`);
+      expect(group.unitQuantities).toEqual({ tablet: 45 });
       expect(group.beneficiaries.find(p => p.card === "002")?.boxes).toBeNull();
       expect(group.beneficiaries.find(p => p.card === "001")?.boxes).toBe(1.5);
     }
@@ -150,12 +151,12 @@ describe("preparation estimates use only verified last-dispensing conversions", 
     const row = person("1", [item, dto({ id: "unknown", quantity: null, lastDispensingBoxes: null, sourceItemIds: ["b"] })]);
     const group = groupPreparationItems([row], buildPhifPreparationIndex([row], "2026-10-29", "2026-10-29")).groups[0];
     expect(group).toMatchObject({ knownBoxes: 0, knownItemCount: 1, unresolvedCount: 1, boxes: null });
-    expect(preparationTotalLabel(group)).toBe("0 علبة تقديرية؛ الإجمالي غير مكتمل");
+    expect(group.missingQuantityCount).toBe(1);
   });
   it("uses verified strip, pen and vial conversions without substituting tablet units", () => {
     const strip = { dosage_form: "tablet", quantity_unit: "STRIP", package_quantity: 30, strips_quantity: 3 };
-    expect(preparationEstimatedBoxes(project([source({ quantity: 2, metadata: strip })]).details[0]).boxes).toBeCloseTo(2 / 3);
-    expect(preparationEstimatedBoxes(project([source({ quantity: 2, metadata: { ...strip, strips_quantity: null } })]).details[0]).boxes).toBeNull();
+    expect(preparationEstimatedBoxes(project([source({ quantity: 2, metadata: strip })]).details[0]).boxes).toBeCloseTo(2 / 30);
+    expect(preparationEstimatedBoxes(project([source({ quantity: 2, metadata: { ...strip, strips_quantity: null } })]).details[0]).boxes).toBeCloseTo(2 / 30);
     for (const form of ["pen", "vial"] as const) {
       expect(preparationEstimatedBoxes(project([source({ quantity: 2, metadata: { dosage_form: form, quantity_unit: form, package_quantity: 5 } })]).details[0]).boxes).toBe(0.4);
     }
@@ -207,7 +208,7 @@ describe("preparation grouping follows visible beneficiaries and dates", () => {
     expect(groupPreparationItems(rows, buildPhifPreparationIndex(rows, "2026-10-29", "2026-10-29")).groups[0].beneficiaries).toHaveLength(2);
   });
   it("does not invent totals for unknown quantities or merge incomplete identities", () => {
-    const rows = [person("1", [dto({ lastDispensingBoxes: null })]), person("2", [dto({ sourceItemIds: ["b"] })])];
+    const rows = [person("1", [dto({ quantity: null, lastDispensingBoxes: null })]), person("2", [dto({ sourceItemIds: ["b"] })])];
     const result = groupPreparationItems(rows, buildPhifPreparationIndex(rows, "2026-10-29", "2026-10-29"));
     expect(result.groups[0]).toMatchObject({ boxes: null, knownBoxes: 1.5, unresolvedCount: 1 });
     const unknown = rows.map(r => ({ ...r, phif_preparation_items: r.phif_preparation_items.map(i => ({ ...i, form: "", quantityUnit: null, identityComplete: false })) }));
@@ -327,7 +328,7 @@ describe("preparation identity is independent of quantity and beneficiary IDs", 
     const rows = ["ACETYL SALICYLIC ACID", "ACETYLSALICYLIC ACID"].map((name, index) => {
       const details = project([source({ id: `acid-${index}`, active_ingredient: name, strength: "75MG", phif_item_id: null,
         metadata: {}, quantity: null })], [invoice], settings).details;
-      expect(details[0]).toMatchObject({ form: "tablet", identityComplete: true, quantityUnit: null, lastDispensingBoxes: null });
+      expect(details[0]).toMatchObject({ form: "tablet", identityComplete: true, quantityUnit: "tablet", lastDispensingBoxes: null });
       return person(String(index), details);
     });
     expect(aggregate(rows).groups).toHaveLength(1);
@@ -341,7 +342,7 @@ describe("preparation identity is independent of quantity and beneficiary IDs", 
     const profile = buildPhifMedicationProfileFromRows([{ ...invoice, id: "other" }], [sources[1]]);
     const before = JSON.stringify({ sources, profile });
     const details = buildPreparationItems(profile.items, [sources[1]], phifMedicationIdentityKey, "tiryaq", [], [], context);
-    expect(details[0]).toMatchObject({ form: "tablet", identityComplete: true, quantity: null, quantityUnit: null, lastDispensingBoxes: null });
+    expect(details[0]).toMatchObject({ form: "tablet", identityComplete: true, quantity: null, quantityUnit: "tablet", lastDispensingBoxes: null });
     expect(JSON.stringify({ sources, profile })).toBe(before);
   });
 
@@ -419,5 +420,22 @@ describe("preparation identity is independent of quantity and beneficiary IDs", 
     expect(result.originalCount).toBe(4);
     expect(result.groups[0]).toMatchObject({ boxes: 3.5, itemCount: 4, knownItemCount: 3, partialCount: 3 });
     expect(result.groups[0].beneficiaries.map(p => p.card)).toEqual(["00123", "123"]);
+  });
+});
+
+ describe("preparation minor-unit fallback totals", () => {
+  it("converts 30 tablets in a 30-unit pack to one box even if PHIF labels it BOX", () => {
+    expect(project([source({ quantity: 30, metadata: { dosage_form: "tablet", quantity_unit: "BOX", package_quantity: 30 } })]).details[0])
+      .toMatchObject({ quantity: 30, quantityUnit: "tablet", lastDispensingBoxes: 1 });
+  });
+  it("keeps 30 unconvertible units alongside one documented box", () => {
+    const row = person("1", [dto({ quantity: 30 }), dto({ id: "unpacked", quantity: 30, packageSize: null, quantityUnit: null, sourceItemIds: ["other"] })]);
+    const group = groupPreparationItems([row], buildPhifPreparationIndex([row], "2026-10-29", "2026-10-29")).groups[0];
+    expect(group).toMatchObject({ knownBoxes: 1, unitQuantities: { unit: 30 }, missingQuantityCount: 0 });
+  });
+  it("retains a missing quantity instead of turning it into zero", () => {
+    const row = person("1", [dto({ quantity: null })]);
+    const group = groupPreparationItems([row], buildPhifPreparationIndex([row], "2026-10-29", "2026-10-29")).groups[0];
+    expect(group).toMatchObject({ knownItemCount: 0, unitQuantities: {}, missingQuantityCount: 1, boxes: null });
   });
 });
