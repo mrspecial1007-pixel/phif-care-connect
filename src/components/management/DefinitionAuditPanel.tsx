@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
 import { Search, ScanSearch, ExternalLink } from "lucide-react";
 import { useSession } from "@/lib/queries";
-import { runDefinitionAuditReport } from "@/lib/definition-audit.functions";
+import { runDefinitionAuditBatchReport } from "@/lib/definition-audit.functions";
+import { continueAuditBatches } from "@/lib/definition-audit-batches.runner";
+import type { AuditBatchResult } from "@/lib/definition-audit-batches.server";
 import type { runDefinitionAudit } from "@/lib/definition-audit.server";
 import { definitionAuditStore, type CachedAuditReport } from "@/lib/definition-audit.local";
 import { auditFailureMessages, auditRequestErrorMessage } from "@/lib/definition-audit-errors";
@@ -24,7 +26,12 @@ export function DefinitionAuditPanel() {
 }
 
 export function DefinitionAuditBody({ pharmacyId, userId }: { pharmacyId: string; userId: string }) {
-  const run = useServerFn(runDefinitionAuditReport);
+  const run = useServerFn(runDefinitionAuditBatchReport);
+  const continuation = useRef<{ checkpoint?: string }>({});
+  const controller = useRef<AbortController | null>(null);
+  const busy = useRef(false);
+  const [progress, setProgress] = useState<AuditBatchResult["progress"] | null>(null);
+  useEffect(() => () => { controller.current?.abort(); continuation.current = {}; }, []);
   const [lastComplete, setLastComplete] = useState<AuditReport | CachedAuditReport | null>(null);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(true);
@@ -40,10 +47,17 @@ export function DefinitionAuditBody({ pharmacyId, userId }: { pharmacyId: string
   const [source, setSource] = useState("");
   const [limit, setLimit] = useState(40);
   const audit = useMutation<AuditReport, Error>({
-    mutationFn: async () => await run({ data: {} }) as AuditReport,
+    mutationFn: async () => {
+      if (busy.current) throw new Error("يوجد فحص قيد التشغيل");
+      busy.current = true;
+      controller.current = new AbortController();
+      try { return await continueAuditBatches(run, continuation.current, controller.current.signal, setProgress); }
+      finally { busy.current = false; }
+    },
     retry: false,
     gcTime: 0,
     onSuccess: async report => {
+      setProgress(null);
       if (report.coverage !== "observed_stable") return;
       setNeedsRescan(false);
       setLastComplete(report);
@@ -85,6 +99,8 @@ export function DefinitionAuditBody({ pharmacyId, userId }: { pharmacyId: string
     setClearing(true);
     try {
       await definitionAuditStore.clear({ pharmacyId, userId });
+      continuation.current = {};
+      setProgress(null);
       setLastComplete(null);
       setSavedAt(null);
       setStorageError(null);
@@ -98,10 +114,14 @@ export function DefinitionAuditBody({ pharmacyId, userId }: { pharmacyId: string
       <option value="">الكل</option>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
     </select></label>;
   return <section dir="rtl" className="space-y-3 border-t pt-4" aria-label="تدقيق تعريفات الأصناف والفواتير">
+    {progress && !audit.data && <p role="status" className="text-sm">{({ support_read: "قراءة المصادر", identity_evidence: "تجميع أدلة الهوية", inspect_items: "تدقيق البنود", verify_sources: "التحقق من ثبات المصادر" } as Record<string, string>)[progress.stage] || progress.stage} · {progress.source}: {progress.read} / {progress.expected ?? "غير محدد"} · لم يكتمل الفحص بعد</p>}
+    {continuation.current.checkpoint && <p className="text-xs text-muted-foreground">الاستئناف متاح أثناء بقاء هذه الصفحة مفتوحة، لمدة ساعة من بدء الفحص. بعد مغادرتها يمكن بدء فحص جديد.</p>}
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-lg font-semibold">تدقيق تعريفات الأصناف والفواتير</h2>
       <div className="flex flex-wrap gap-2">
-        <Button disabled={audit.isPending || restoring || clearing || exporting || bulkBusy} onClick={() => { setLimit(40); audit.mutate(); }}><ScanSearch className="size-4" />{audit.isPending ? "جارٍ فحص كامل التاريخ..." : lastComplete ? "إعادة الفحص" : "بدء فحص شامل"}</Button>
+        <Button disabled={audit.isPending || restoring || clearing || exporting || bulkBusy} onClick={() => { setLimit(40); audit.mutate(); }}><ScanSearch className="size-4" />{audit.isPending ? "جارٍ فحص كامل التاريخ..." : continuation.current.checkpoint ? "استئناف الفحص" : lastComplete ? "إعادة الفحص" : "بدء فحص شامل"}</Button>
+        {audit.isPending && <Button variant="outline" onClick={() => controller.current?.abort()}>إيقاف الفحص</Button>}
+        {!audit.isPending && continuation.current.checkpoint && <Button variant="outline" onClick={() => { continuation.current = {}; setProgress(null); audit.reset(); }}>إلغاء الاستئناف وبدء فحص جديد</Button>}
         <Button variant="outline" disabled={audit.isPending || clearing || restoring || exporting || bulkBusy} onClick={clearSaved}>{clearing ? "جارٍ المسح..." : "مسح النتائج المحفوظة"}</Button>
         <DefinitionAuditExportButton report={lastComplete} disabled={audit.isPending || clearing || restoring || bulkBusy} refresh={() => audit.mutateAsync()} onBusy={setExporting} />
         <DefinitionAuditBulkButton disabled={audit.isPending || clearing || restoring || exporting} onBusy={setBulkBusy} onChanged={() => setNeedsRescan(true)} />

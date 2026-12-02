@@ -26,6 +26,11 @@ export function classifyAuditFailure(error: unknown): AuditFailureCode {
 export function auditRequestErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
   const publicErrors = ["التدقيق الشامل يتطلب جلسة مدير موثقة", "لا تملك صلاحية تدقيق هذه الصيدلية",
+    "نقطة الاستئناف منتهية أو غير صالحة لهذه الجلسة؛ ابدأ فحصًا جديدًا",
+    "تجاوزت نقطة الاستئناف حد النقل الآمن؛ لم يكتمل الفحص",
+    "تعذر تحميل الدفعة؛ يمكن استئناف آخر نقطة ناجحة",
+    "تغير عدد السجلات أو نقصت الصفحات؛ ابدأ فحصًا جديدًا",
+    "تغير ترتيب السجلات أو تكررت؛ ابدأ فحصًا جديدًا",
     "يوجد فحص قيد التشغيل لهذه الصيدلية", "تغيرت الجلسة أثناء الفحص"];
   if (publicErrors.includes(message)) return message;
   return "تعذر إكمال طلب التدقيق أو الاتصال بالخادم. لم تُستبدل النتائج المحفوظة. إذا تكرر الخطأ، أرسل وقت المحاولة للدعم.";

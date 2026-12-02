@@ -1,7 +1,19 @@
 import { parse } from "node-html-parser";
 import { randomUUID } from "node:crypto";
+import { writeOrdersFileLog, safeOrdersUrl, safeOrdersFrames } from "./ordersFileLog.js";
 
 const clean = value => String(value ?? "").replace(/\s+/g, " ").trim();
+function orderListStatus(value) {
+  const raw = clean(value);
+  if (!raw.includes("<")) return raw;
+  const document = parse(raw);
+  const badges = document.querySelectorAll("span.badge");
+  if (badges.length !== 1 || document.querySelector("script,style")) return "غير مؤكد";
+  const badge = badges[0], text = clean(badge.textContent);
+  if (!text || clean(document.textContent) !== text) return "غير مؤكد";
+  if (text === "قيد الانتظار" && !badge.classList.contains("bg-warning")) return "غير مؤكد";
+  return text;
+}
 const layoutCodes = new Map([
   ["PHIF order detail layout was not recognized", "layout_unrecognized"],
   ["PHIF order detail columns were not recognized", "columns_unrecognized"],
@@ -43,13 +55,17 @@ function modernLine(cells, headers) {
   const cell = label => cells[headers.indexOf(label)];
   const med = cell("الدواء")?.querySelector('[id^="med_container_"]');
   const state = cell("حالة الصنف")?.querySelector('[id^="status_container_"]');
-  const input = cell("الكمية المحددة من المورد")?.querySelector('input[name="supplier_qunttity[]"]');
+  const inputs = cell("الكمية المحددة من المورد")?.querySelectorAll("input").filter(input =>
+    input.getAttribute("name") === "supplier_qunttity[]" || /^qun_/.test(input.getAttribute("id") || "")) || [];
+  const input = inputs.length === 1 ? inputs[0] : null;
+  const action = cell("الإجراء");
   const id = /^med_container_(\d+)$/.exec(med?.getAttribute("id") || "")?.[1];
-  if (!id || state?.getAttribute("id") !== `status_container_${id}` || !input
+  if (!id || state?.getAttribute("id") !== `status_container_${id}`
+    || action?.getAttribute("id") !== `action_container_${id}` || !input
     || (input.getAttribute("id") && input.getAttribute("id") !== `qun_${id}`))
     fail("PHIF order line identity is missing");
   const approval = clean(state.querySelector(".badge")?.textContent);
-  const actionText = clean(cell("الإجراء")?.textContent);
+  const actionText = clean(action.textContent);
   const stage = new Map([
     ["تم الاستلام بنجاح", "received"],
     ["تم تسليم المورد (جاهز للاستلام)", "ready"],
@@ -151,7 +167,22 @@ function orderPage(payload) {
 
 export async function readCompletePhifOrders(client, expectedSourcePharmacy, { budgetMs = 60000 } = {}) {
   const runId = randomUUID(), startedAt = Date.now();
-  const log = (order, stage, event, attempt, type, status) => {
+  const phaseStarts = new Map();
+  const log = (order, stage, event, attempt, type, status, response, error) => {
+    const now = Date.now(), key = `${order.id}:${stage}:${attempt}`;
+    if (event === "started") phaseStarts.set(key, now);
+    const phaseStart = phaseStarts.get(key) ?? now;
+    const entry = { runId, orderId: order.id, stage, event, attempt,
+      at: new Date(now).toISOString(), startedAt: new Date(phaseStart).toISOString(),
+      durationMs: now - phaseStart, elapsedMs: now - startedAt,
+      ...(type ? { type } : {}),
+      ...(Number.isInteger(status) && status >= 0 && status <= 599 ? { status } : {}),
+      requestedUrl: safeOrdersUrl(`/show-pharmacy-order/${order.id}`),
+      finalUrl: response?.url ? safeOrdersUrl(response.url) : null,
+      redirectUrl: response?.location ? safeOrdersUrl(response.location) : null,
+      ...(error ? { message: layoutCodes.has(error.message) ? error.message : "Upstream error details withheld", stack: safeOrdersFrames(error) } : {}),
+    };
+    writeOrdersFileLog(entry);
     try {
       console.info("phif_order_details", { runId, orderId: order.id,
         orderNumber: /^(?:\d+|ORD_\d+(?:_\d+)+)$/.test(order.number) ? order.number : order.id,
@@ -184,7 +215,7 @@ export async function readCompletePhifOrders(client, expectedSourcePharmacy, { b
         id, number: clean(row.order_id) || id,
         createdAt: /^\d{4}-\d{2}-\d{2}T/.test(String(row.created_at)) && Number.isFinite(Date.parse(row.created_at))
           ? new Date(row.created_at).toISOString() : null,
-        status: clean(row.status),
+        status: orderListStatus(row.status),
       };
       const previous = orders.get(id);
       if (previous && JSON.stringify(previous) !== JSON.stringify(order)) fail("Conflicting PHIF order list rows");
@@ -211,6 +242,13 @@ export async function readCompletePhifOrders(client, expectedSourcePharmacy, { b
     while (cursor < result.length) {
       checkDeadline();
       const order = result[cursor++];
+      // Only this explicit order-level state has no details to retrieve.
+      if (order.status === "قيد الانتظار") {
+        order.lines = [];
+        order.detailError = null;
+        log(order, "details_not_required", "finished", 0);
+        continue;
+      }
       let stage = "fetch", attempt = 0;
       try {
         let response;
@@ -221,17 +259,17 @@ export async function readCompletePhifOrders(client, expectedSourcePharmacy, { b
           let retryType;
           try {
             response = await client.getHtml(`/show-pharmacy-order/${order.id}`);
-            log(order, stage, "finished", attempt, undefined, response.status);
+            log(order, stage, "finished", attempt, undefined, response.status, response);
             if (response.ok) break;
             const type = response.authRequired ? "authentication" : response.blocked ? "blocked"
               : [408, 429, 502, 503, 504].includes(response.status) ? "temporary_http" : "http";
-            log(order, stage, "failed", attempt, type, response.status);
+            log(order, stage, "failed", attempt, type, response.status, response);
             if (type !== "temporary_http") throw Object.assign(new Error("detail_read_failed"), { alreadyLogged: true });
             retryType = type;
           } catch (error) {
             if (error?.alreadyLogged) throw error;
             const type = failureType(error, client.signal);
-            log(order, stage, "failed", attempt, type);
+            log(order, stage, "failed", attempt, type, undefined, undefined, error);
             if (!["timeout", "temporary_transport"].includes(type)) throw Object.assign(new Error("detail_read_failed"), { alreadyLogged: true });
             retryType = type;
           }
@@ -249,7 +287,7 @@ export async function readCompletePhifOrders(client, expectedSourcePharmacy, { b
         order.detailError = null;
         log(order, "complete", "finished", attempt);
       } catch (error) {
-        if (!error?.alreadyLogged) log(order, stage, "failed", attempt, failureType(error, client.signal));
+        if (!error?.alreadyLogged) log(order, stage, "failed", attempt, failureType(error, client.signal), undefined, undefined, error);
         order.lines = [];
         order.detailError = "تعذر قراءة تفاصيل الطلب؛ لا تُعتبر أصنافه مستلمة أو صفرًا";
       }

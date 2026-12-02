@@ -1,6 +1,14 @@
 import { inspectDefinitions, prepareAuditBatch, type AuditSnapshot, type AuditFinding } from "./definition-audit.helpers";
 import { createReportIdentityEvidence } from "./report-medication-evidence.helpers";
 
+export type StreamingAuditCheckpoint = {
+  evidence: ReturnType<ReturnType<typeof createReportIdentityEvidence>["checkpoint"]>;
+  seen: string[]; retained: [string, any][]; retainedBytes: number; orphanItems: boolean;
+  retainedRows: [string, any][];
+  groups: (readonly [string, { names: readonly string[]; items: readonly string[]; invoices: readonly string[] }])[];
+  findings: (readonly [string, { finding: AuditFinding; items: readonly string[]; invoices: readonly string[]; records: readonly string[] }])[];
+};
+
 /** Keeps shared evidence and bounded representatives, never the invoice-item history. */
 export function createStreamingAudit(support: AuditSnapshot, pharmacyId: string) {
   const invoices = new Map(support.invoices.map(i => [i.id, i]));
@@ -16,6 +24,7 @@ export function createStreamingAudit(support: AuditSnapshot, pharmacyId: string)
   const specialInvoices = new Set(support.settings.flatMap(s => Object.keys(s.supplier_unit_exceptions || {})));
   const linkSources = new Set(support.links.map(l => l.phif_invoice_item_id));
   const retained = new Map<string, any>();
+  const retainedRows = new Map<string, any>();
   const groups = new Map<string, { names: Set<string>; items: Set<string>; invoices: Set<string> }>();
   const findings = new Map<string, { finding: AuditFinding; items: Set<string>; invoices: Set<string>; records: Set<string> }>();
   let orphanItems = false;
@@ -38,6 +47,20 @@ export function createStreamingAudit(support: AuditSnapshot, pharmacyId: string)
     for (const id of f.records) entry.records.add(id);
   };
   return {
+    checkpoint() {
+      return { evidence: evidence.checkpoint(), seen: [...seen], retained: [...retained], retainedRows: [...retainedRows], retainedBytes, orphanItems,
+        groups: [...groups].map(([key, g]) => [key, { names: [...g.names], items: [...g.items], invoices: [...g.invoices] }] as const),
+        findings: [...findings].map(([key, f]) => [key, { finding: f.finding, items: [...f.items], invoices: [...f.invoices], records: [...f.records] }] as const) };
+    },
+    restore(state: StreamingAuditCheckpoint) {
+      evidence.restore(state.evidence);
+      for (const id of state.seen) seen.add(id);
+      for (const [id, item] of state.retained) retained.set(id, item);
+      for (const [id, row] of state.retainedRows) retainedRows.set(id, row);
+      retainedBytes = state.retainedBytes; orphanItems = state.orphanItems;
+      for (const [key, g] of state.groups) groups.set(key, { names: new Set(g.names), items: new Set(g.items), invoices: new Set(g.invoices) });
+      for (const [key, f] of state.findings) findings.set(key, { finding: f.finding, items: new Set(f.items), invoices: new Set(f.invoices), records: new Set(f.records) });
+    },
     addEvidence(batch: any[]) {
       const prepared = prepareAuditBatch(slice(batch));
       evidence.addBatch(prepared.items, prepared.rows);
@@ -59,13 +82,17 @@ export function createStreamingAudit(support: AuditSnapshot, pharmacyId: string)
         if (!group.names.has(name) && group.names.size < 2) { group.names.add(name); retain(item); }
         if (specialInvoices.has(item.phif_invoice_id) || linkSources.has(item.id)) retain(item);
       }
+      for (const row of prepared.rows) if (retained.has(row.item_id)) retainedRows.set(row.item_id, row);
       for (const finding of inspectDefinitions(raw, pharmacyId, { evidence, prepared, batch: true })) merge(finding);
     },
     finish() {
       const globalCodes = new Set(["formatting_variants", "unused_definition", "supplier_exception_sql", "supplier_exception_scope",
         "orphan_link", "legacy_key_mismatch", "inactive_link", "actual_link_review", "duplicate_actual_links", "orphan_unit_decision"]);
       const raw = slice([...retained.values()]);
-      for (const f of inspectDefinitions(raw, pharmacyId, { evidence })) {
+      // Item conversion findings were already merged during inspectBatch. Reuse its exact
+      // identity/unit evidence for representatives; do not rerun Actual's cost matcher here.
+      for (const f of inspectDefinitions(raw, pharmacyId, { evidence,
+        prepared: prepareAuditBatch(raw, retainedRows), globalOnly: seen.size > 0 })) {
         if (seen.size && !globalCodes.has(f.code)) continue;
         if (f.code === "orphan_unit_decision" && support.decisions.some(d => f.records.includes(d.id) && seen.has(d.phif_invoice_item_id))) continue;
         const group = f.code === "formatting_variants" ? groups.get(JSON.stringify([f.identity, f.source === "actual" ? "actual-supplier" : "phif-supplier"])) : undefined;

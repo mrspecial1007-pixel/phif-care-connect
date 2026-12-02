@@ -18,7 +18,7 @@ export type AuditSnapshot = {
 export const emptyAuditSnapshot = (): AuditSnapshot => ({ invoices: [], items: [], settings: [], stocks: [], links: [], decisions: [], references: [] });
 
 /** Pure inspection. No normalized key, inferred form or quantity is ever persisted. */
-export function prepareAuditBatch(raw: AuditSnapshot) {
+export function prepareAuditBatch(raw: AuditSnapshot, completedRows?: ReadonlyMap<string, any>) {
   const byItem = new Map(raw.items.map(i => [i.id, i]));
   const links = raw.links.map(l => ({ ...l, source: byItem.get(l.phif_invoice_item_id) || l.source, target: l.target || {} }));
   const items = applyActualUnitDecisions(applyActualStockLinks(raw.items, links), raw.decisions);
@@ -26,6 +26,7 @@ export function prepareAuditBatch(raw: AuditSnapshot) {
   // Use the existing Actual engine only for its verified identity/unit evidence.
   // Financial outputs are neither returned nor stored by this audit.
   const rows = items.map(i => {
+    if (completedRows?.has(i.id)) return completedRows.get(i.id);
     const p = i.source_classification === "actual-supplier" ? calculateActualGrossMargin(i, stocks) : null;
     return { item_id: i.id, matched_stock_id: p?.stock?.source_stock_id,
       invoice_quantity_unit: p?.units?.dispensingUnit, actual_cost_unit: p?.units?.costUnit,
@@ -39,6 +40,7 @@ export function prepareAuditBatch(raw: AuditSnapshot) {
 export function inspectDefinitions(raw: AuditSnapshot, pharmacyId: string, options: {
   evidence?: ReturnType<typeof createReportIdentityEvidence>; batch?: boolean;
   prepared?: ReturnType<typeof prepareAuditBatch>;
+  globalOnly?: boolean;
 } = {}): AuditFinding[] {
   const invoiceMap = new Map(raw.invoices.map(i => [i.id, i]));
   const byItem = new Map(raw.items.map(i => [i.id, i]));
@@ -118,7 +120,7 @@ export function inspectDefinitions(raw: AuditSnapshot, pharmacyId: string, optio
     add("missing_definition", "review", "لا يوجد تعريف Supplier محفوظ قابل للاسترجاع لهذه الهوية", group.filter(i => i.source_classification === "phif-supplier"), key);
   }
   const rights = { items: true, movements: false, revenue: false, cost: false, profit: false };
-  const report = buildItemsAnalytics({ identityEvidence: options.evidence, pharmacyId, items, invoices: raw.invoices, rows, stocks, referenceForms: references,
+  const report = options.globalOnly ? { historyMovements: [] as ReturnType<typeof buildItemsAnalytics>["historyMovements"] } : buildItemsAnalytics({ identityEvidence: options.evidence, pharmacyId, items, invoices: raw.invoices, rows, stocks, referenceForms: references,
     settings: raw.settings, access: { actual: rights, phif: rights }, filters: analyticsSearchSchema.parse({ month: "all" }) });
   const conversionGroups = new Map<string, typeof report.historyMovements>();
   for (const row of report.historyMovements) if (row.boxes == null) {

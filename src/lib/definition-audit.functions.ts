@@ -3,6 +3,17 @@ import { z } from "zod";
 import { runAuthorizedDefinitionAudit } from "./definition-audit.request";
 import { auditReviewExportInput } from "./definition-audit-export.model";
 
+export const runDefinitionAuditBatchReport = createServerFn({ method: "POST" })
+  .inputValidator((value: unknown) => z.object({ checkpoint: z.string().max(11184848).optional() }).strict().parse(value))
+  .handler(async ({ data }) => {
+    const { getRequest, setResponseHeader } = await import("@tanstack/react-start/server");
+    setResponseHeader("Cache-Control", "private, no-store");
+    const { requirePharmacySession } = await import("./pharmacy-session.server");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { runAuthorizedAuditBatch } = await import("./definition-audit-batches.server");
+    return runAuthorizedAuditBatch(requirePharmacySession, supabaseAdmin, data.checkpoint, getRequest().signal);
+  });
+
 export const exportDefinitionAuditReview = createServerFn({ method: "POST" })
   .inputValidator((value: unknown) => auditReviewExportInput.parse(value))
   .handler(async ({ data }) => {

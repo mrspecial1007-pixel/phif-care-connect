@@ -255,7 +255,14 @@ export function createReportIdentityEvidence(
       }),
     );
   };
-  return { addBatch, resolveBatch };
+  return { addBatch, resolveBatch,
+    checkpoint: () => ({ forms: [...forms].map(([key, values]) => [key, [...values]] as [string, string[]]),
+      scientificForms: [...scientificForms].map(([key, values]) => [key, [...values]] as [string, string[]]) }),
+    restore(checkpoint: { forms: [string, string[]][]; scientificForms: [string, string[]][] }) {
+      for (const [key, values] of checkpoint.forms) for (const form of values) addForm(forms, key, form);
+      for (const [key, values] of checkpoint.scientificForms) for (const form of values) addForm(scientificForms, key, form);
+    },
+  };
 }
 
 /** Compatibility API: reports keep the same full-history evidence and results. */

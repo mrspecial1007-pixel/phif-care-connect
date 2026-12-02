@@ -12,7 +12,7 @@ vi.mock("@tanstack/react-query", async importOriginal => {
 });
 vi.mock("@/lib/queries", () => ({ useSession: () => ({ data: { user: state.user, pharmacy: { id: "own" } } }) }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: () => state.run }));
-vi.mock("../definition-audit.functions", () => ({ runDefinitionAuditReport: () => {}, exportDefinitionAuditReview: () => {} }));
+vi.mock("../definition-audit.functions", () => ({ runDefinitionAuditBatchReport: () => {}, exportDefinitionAuditReview: () => {} }));
 vi.mock("../definition-audit-bulk.functions", () => ({ previewReadySupplierUnits: () => {}, confirmReadySupplierUnit: () => {} }));
 import { DefinitionAuditPanel } from "@/components/management/DefinitionAuditPanel";
 import { definitionAuditStore } from "../definition-audit.local";

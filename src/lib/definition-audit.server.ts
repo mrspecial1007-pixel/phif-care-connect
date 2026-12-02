@@ -14,7 +14,7 @@ export async function requireDefinitionAuditAdmin(db: any, context: any) {
   if (error || !data) throw new Error("لا تملك صلاحية تدقيق هذه الصيدلية");
 }
 
-const sources = {
+export const sources = {
   invoices: ["phif_invoices", "id,pharmacy_id,invoice_number,dispensing_date"],
   items: ["phif_invoice_items", "id,phif_invoice_id,brand,active_ingredient,strength,quantity,source_classification,metadata,phif_financial_fields,phif_invoices!inner(pharmacy_id)"],
   settings: ["phif_report_box_settings", "id,pharmacy_id,item_identity,units_per_box,base_unit,version,supplier_quantity_unit,supplier_unit_exceptions"],
