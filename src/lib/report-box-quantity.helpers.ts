@@ -38,7 +38,7 @@ export function actualReportPackages(stocks: any[], pharmacyId?: string) {
     group.push(stock);
     byId.set(id, group);
   }
-  return (item: any, financial: any, baseUnit: ActualUnit | null) => {
+  return (item: any, financial: any, baseUnit: ActualUnit | null, dispensingUnit?: ActualUnit | null) => {
     const linked = financial.matched_stock_id == null ? [] : byId.get(String(financial.matched_stock_id)) || [];
     const companies = [...new Set(linked.map(s => s.company_name).filter((v): v is string => typeof v === "string" && Boolean(v.trim())).map(v => v.trim()))];
     const packages = count([
@@ -51,9 +51,15 @@ export function actualReportPackages(stocks: any[], pharmacyId?: string) {
     ]);
     const incompatibleUnit = linked.some(s => s.package_quantity != null && s.package_quantity !== ""
       && (!baseUnit || actualUnit(s.dosage_unit) !== baseUnit));
+    // Native containers are reporting packs, not their IU/dose content. Preserve
+    // imported packaging and financial signatures; never convert IU/ml to containers.
+    const nativeContainer = ["vial", "pen", "drops", "inhaler"].includes(baseUnit || "")
+      && dispensingUnit === baseUnit && linked.length > 0 && packages.value !== null
+      && linked.every(s => actualUnit(s.dosage_unit) === baseUnit);
     return {
       company: companies.length === 1 ? companies[0] : null,
-      size: packages.issue || incompatibleUnit ? null : packages.value,
+      rawSize: packages.value,
+      size: packages.issue || incompatibleUnit ? null : nativeContainer ? 1 : packages.value,
       strips: strips.issue ? null : strips.value,
       issue: packages.issue || (incompatibleUnit ? "package_unit_mismatch" : null),
       stripsIssue: strips.issue,
@@ -64,6 +70,7 @@ export function actualReportPackages(stocks: any[], pharmacyId?: string) {
 export type BoxRow = {
   identity: string; source: string; boxes: number | null; unit: ActualUnit | null;
   boxSize?: number | null; baseUnit?: ActualUnit | null; boxIssue?: string | null;
+  rawActualPack?: number | null;
   brand?: string | null; company?: string | null; ingredient?: string; strength?: string; form?: string; units?: number | null;
 };
 
@@ -121,6 +128,7 @@ export function reportBoxGroups(rows: BoxRow[]) {
   }
   return [...groups.entries()].map(([key, group]) => ({ key, source: group[0].source, brand: group[0].brand || "بدون اسم تجاري",
     company: group[0].company ?? null, boxSize: group[0].boxSize ?? null, baseUnit: group[0].baseUnit ?? null,
+    rawActualPacks: [...new Set(group.map(r => r.rawActualPack).filter((n): n is number => n != null))],
     units: group.every(r => r.units != null && Number.isFinite(r.units)) ? group.reduce((n, r) => n + r.units!, 0) : null,
     boxes: summarizeReportBoxes(group).value }));
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as XLSX from "xlsx";
-import { ReportBoxQuantities } from "@/components/management/ItemsAnalyticsViews";
-import { actualUnit } from "../actual-units.helpers";
+import { ReportBoxQuantities, ReportPackDetails } from "@/components/management/ItemsAnalyticsViews";
+import { actualUnit, actualStockUnitSignature } from "../actual-units.helpers";
 import { analyticsSearchSchema, buildItemsAnalytics, scientificReportIdentity } from "../items-analytics.helpers";
 import { buildAnalyticsWorkbook } from "../items-analytics-export";
 import { aggregatePhifAnalytics } from "../phif-analytics.model";
@@ -134,10 +134,42 @@ describe("independent Actual reporting boxes", () => {
     expect(renderToStaticMarkup(<ReportBoxQuantities row={buildItemsAnalytics(data).items[0]} />)).toContain("0.5 علبة");
   });
 
-  it.each(["capsule", "pen", "vial", "drops", "inhaler", "bottle", "tube"])("converts documented %s units only with their own pack size", form => {
+  it.each(["capsule", "bottle", "tube"])("converts documented %s units only with their own pack size", form => {
     expect(buildItemsAnalytics(fixture(5, 5, form, form)).items[0].actualBoxes).toBe(1);
     expect(buildItemsAnalytics(fixture(5, null, form, form)).items[0].actualBoxes).toBeNull();
     expect(buildItemsAnalytics(fixture(5, 5, form, null)).items[0].actualBoxes).toBeNull();
+  });
+
+  it.each([
+    ["Actrapid", "INSULIN NEUTRAL HM", "vial", 1000, 9],
+    ["Insulatard", "INSULIN ISOPHANE HM", "vial", 1000, 9],
+    ["APIDRA U100 SOLOSTAR 5X3ML INJ", "INSULIN RAPID ACTING ANALOGUE", "pen", 300, 24],
+    ["Mixtard", "INSULIN NEUTRAL HM 30 INSULIN RETARD HM 70", "vial", 1000, 7],
+    ["Novomix", "INSULIN NEUTRAL HM INSULIN RETARD HM", "pen", 300, 8],
+    ["TOUJEO", "INSULIN GLARGINE", "pen", 450, 3],
+    ["Drops fixture", "Drops fixture", "drops", 100, 2],
+    ["Inhaler fixture", "Inhaler fixture", "inhaler", 200, 4],
+  ] as const)("counts native %s containers without changing imported pack or financial signatures", (brand, ingredient, form, pack, quantity) => {
+    const data = fixture(quantity, pack, form, form);
+    data.items = [{ ...data.items[0], brand, active_ingredient: ingredient, strength: "100IU" }];
+    const signature = actualStockUnitSignature(data.stocks[0]), original = JSON.stringify(data);
+    const result = buildItemsAnalytics(data);
+    expect(result.movements[0]).toMatchObject({ quantity, units: quantity, boxes: quantity, boxSize: 1, rawActualPack: pack, cost: 70, revenue: 100, profit: 30 });
+    expect(JSON.stringify(data)).toBe(original);
+    expect(actualStockUnitSignature(data.stocks[0])).toBe(signature);
+    const html = renderToStaticMarkup(<ReportPackDetails row={result.items[0]} />);
+    expect(html).toContain("عبوة PHIF Supplier");
+    expect(html).toContain("عبوة Actual المستخدمة في التقرير");
+    expect(html).toContain(`قيمة العبوة الخام في المصدر: ${pack}`);
+    expect(html).toContain(`1 ${form === "pen" ? "قلم" : form === "vial" ? "فيال" : form === "drops" ? "عبوة قطرات" : "بخاخ"} / علبة`);
+  });
+
+  it.each(["pen", "vial", "drops", "inhaler"])("never infers native %s counts from IU/ml, an absent stock or missing evidence", form => {
+    for (const unit of ["IU", "ml", null]) expect(buildItemsAnalytics(fixture(9, 1000, form, unit)).items[0].actualBoxes).toBeNull();
+    expect(buildItemsAnalytics(fixture(9, null, form, form)).items[0].actualBoxes).toBeNull();
+    const data = fixture(9, 1000, form, form);
+    data.stocks[0].pharmacy_id = "other";
+    expect(buildItemsAnalytics(data).items[0].actualBoxes).toBeNull();
   });
 
   it("uses explicit invoice pack evidence when present, never numbers from compound strengths", () => {

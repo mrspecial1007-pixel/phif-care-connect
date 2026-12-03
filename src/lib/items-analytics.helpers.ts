@@ -82,6 +82,7 @@ export type AnalyticsRow = {
   form: string;
   brand: string | null;
   company?: string | null;
+  rawActualPack?: number | null;
   invoiceId: string;
   invoiceNumber: string | null;
   date: string;
@@ -272,7 +273,7 @@ export function buildItemsAnalytics(input: {
         ? counts[0]
         : null;
     };
-    const actualPackage = source === "actual" ? actualPackageFor(item, f, baseUnit) : null;
+    const actualPackage = source === "actual" ? actualPackageFor(item, f, baseUnit, unit) : null;
     const packageQuantity = actualPackage ? actualPackage.size : uniqueCount([
       item.metadata?.package_quantity,
       item.metadata?.packageQuantity,
@@ -333,6 +334,7 @@ export function buildItemsAnalytics(input: {
       form: identity.form,
       brand: item.brand ?? null,
       company: actualPackage?.company ?? null,
+      rawActualPack: actualPackage?.rawSize ?? null,
       invoiceId: invoice.id,
       invoiceNumber: invoice.invoice_number,
       date: String(invoice.dispensing_date || ""),

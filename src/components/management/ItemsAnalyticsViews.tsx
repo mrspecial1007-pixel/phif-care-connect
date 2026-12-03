@@ -60,6 +60,18 @@ const titles: Record<AnalyticsView, string> = {
   beneficiaries: "ربحية المستفيدين",
 };
 const sources = { actual: "Actual", phif: "PHIF Supplier" };
+export function ReportPackDetails({ row }: { row: any }) {
+  return <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+    <div><b>عبوة PHIF Supplier</b><p>{row.setting ? `${number(row.setting.units_per_box)} ${ACTUAL_UNITS[row.setting.base_unit as ActualUnit] || "وحدة غير موثقة"} / علبة` : "غير موثقة"}</p></div>
+    <div><b>عبوة Actual المستخدمة في التقرير</b>
+      {row.boxGroups?.filter((g: any) => g.source === "actual").map((g: any) => <div key={g.key} className="mt-1 break-words">
+        <p>{g.brand}: {number(g.boxSize)} {ACTUAL_UNITS[g.baseUnit as ActualUnit] || "وحدة غير موثقة"} / علبة</p>
+        {g.rawActualPacks?.some((n: number) => n !== g.boxSize) && <p className="text-amber-800">قيمة العبوة الخام في المصدر: {g.rawActualPacks.join("، ")} · الحساب بوحدة الصرف الأصلية، دون تعديل المصدر</p>}
+      </div>)}
+      {!row.boxGroups?.some((g: any) => g.source === "actual") && <p>لا توجد بنود Actual في الفترة</p>}
+    </div>
+  </div>;
+}
 export function ReportBoxQuantities({ row }: { row: any }) {
   const actualIssues: string[] = row.actualBoxIssues || [];
   const phifIssues: string[] = row.phifBoxIssues || [];
@@ -987,6 +999,7 @@ function ItemsAnalyticsBody({ view, scope }: { view: AnalyticsView; scope: strin
           </SheetHeader>
           {selected && (view === "consumption" || view === "items") && (
             <div className="mt-3 space-y-2 border-y py-3 text-xs">
+              <ReportPackDetails row={selected} />
               <p>
                 مرات الصرف في الفترة: {selected.dispenseCount} · الفواتير: {selected.invoiceCount}
               </p>
