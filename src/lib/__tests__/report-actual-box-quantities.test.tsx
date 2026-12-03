@@ -5,6 +5,8 @@ import { ReportBoxQuantities } from "@/components/management/ItemsAnalyticsViews
 import { actualUnit } from "../actual-units.helpers";
 import { analyticsSearchSchema, buildItemsAnalytics, scientificReportIdentity } from "../items-analytics.helpers";
 import { buildAnalyticsWorkbook } from "../items-analytics-export";
+import { aggregatePhifAnalytics } from "../phif-analytics.model";
+import { analyticsComparison, buildPhifAnalyticsPeriod } from "../phif-analytics-period.helpers";
 
 function fixture(quantity = 330, pack: number | null = 30, form = "tablet", unit: string | null = "TAB") {
   const actual = {
@@ -41,6 +43,56 @@ function fixture(quantity = 330, pack: number | null = 30, form = "tablet", unit
 
 describe("independent Actual reporting boxes", () => {
   it.each([
+    ["ROSUVASTATIN", "20MG", 28, [["Actual 28", 28, 28], ["Actual 30", 30, 30]], 2],
+    ["AMLODIPINE BESILATE", "10MG", 28, [["LOPRESS", 30, 30], ["Amlodipine", 28, 28]], 2],
+    ["ASPIRIN", "75MG", 28, [["Aspirem EC", 56, 28]], 0.5],
+    ["GLICLAZIDE MR", "30MG", 28, [["Diaglizid MR", 60, 60], ["Gliclada", 30, 30]], 2],
+    ["ROSUVASTATIN", "10MG", 30, [["Actual 30", 30, 30]], 1],
+  ] as const)("sums %s %s using each line's own pack and preserves original data", (ingredient, strength, supplierPack, brands, actualBoxes) => {
+    const data = fixture();
+    const template = data.items[0], stock = data.stocks[0], financial = data.rows[0];
+    if (!financial.matched_stock_id) throw new Error("Missing Actual fixture row");
+    const supplier = { ...data.items[1], active_ingredient: ingredient, strength, brand: "", quantity: supplierPack };
+    data.items = [supplier]; data.rows = [data.rows[1]]; data.stocks = [];
+    brands.forEach(([brand, pack, quantity], i) => {
+      const id = `actual-${i}`, stockId = `stock-${i}`;
+      data.items.push({ ...template, id, active_ingredient: ingredient, strength, brand, quantity });
+      data.rows.push({ ...financial, item_id: id, matched_stock_id: stockId });
+      data.stocks.push({ ...stock, source_stock_id: stockId, brand_name: brand, strength, package_quantity: pack });
+    });
+    data.settings[0] = { ...data.settings[0], item_identity: scientificReportIdentity(supplier).key, units_per_box: supplierPack };
+    data.invoices[0].dispensing_date = "2026-11-10";
+    data.filters = analyticsSearchSchema.parse({ month: "2026-11" });
+    const original = JSON.stringify(data), report = buildItemsAnalytics(data);
+    expect(JSON.stringify(data)).toBe(original);
+    expect(report.items).toHaveLength(1);
+    expect(report.items[0]).toMatchObject({ phifBoxes: 1, actualBoxes, boxes: 1 + actualBoxes, boxIssues: [] });
+    expect(report.items[0].boxGroups).toHaveLength(brands.length + 1);
+    for (const [brand, pack, quantity] of brands) {
+      expect(report.items[0].boxGroups.find((g: { brand: string }) => g.brand === brand)).toMatchObject({ boxSize: pack, units: quantity, boxes: quantity / pack });
+    }
+    const analytics = aggregatePhifAnalytics(report.movements);
+    expect(analytics).toMatchObject({ total: { value: 1 + actualBoxes }, sup: { value: 1 }, act: { value: actualBoxes }, invoices: 1, beneficiaries: { count: 1 } });
+    const period = buildPhifAnalyticsPeriod(data, "2026-11");
+    const comparison = analyticsComparison(period.months.map(m => m.month), period, "all", "all");
+    expect(comparison.months[5]).toMatchObject({ sup: 1, act: actualBoxes, incompatible: false });
+  });
+
+  it("excludes rapid insulin IU without a verified conversion without blocking documented tablets", () => {
+    const insulin = fixture(300, 5, "pen", "IU");
+    insulin.items.forEach(i => { i.active_ingredient = "INSULIN ASPART"; i.strength = "100IU/ML"; });
+    insulin.settings[0].item_identity = scientificReportIdentity(insulin.items[0]).key;
+    const report = buildItemsAnalytics(insulin);
+    expect(report.items[0].actualBoxes).toBeNull();
+    const tablets = buildItemsAnalytics(fixture()).movements.map(r => ({ ...r, id: `tablet-${r.id}`, invoiceId: "tablets" }));
+    const analytics = aggregatePhifAnalytics([...report.movements, ...tablets]);
+    expect(analytics).toMatchObject({ total: { value: 12, state: "partial" }, sup: { value: 1 }, act: { value: 11 }, invoices: 2 });
+    expect(analytics.total.excluded).toHaveLength(1);
+    expect(analytics.total.excluded[0].name).toContain("INSULIN ASPART");
+    expect(analytics.total.excluded[0].reasons).toContain("conflicting_dispensing_unit");
+  });
+
+  it.each([
     ["Amlodipine", "5MG", 330, 11],
     ["Amlodipine", "10MG", 540, 18],
     ["Bisoprolol", "5MG", 180, 6],
@@ -62,7 +114,7 @@ describe("independent Actual reporting boxes", () => {
     const html = renderToStaticMarkup(<ReportBoxQuantities row={result.items[0]} />);
     expect(html).toContain("grid-cols-3");
     for (const text of ["11 علبة", "1 علبة", "12 علبة"]) expect(html).toContain(text);
-    expect(html).not.toContain("330 قرص");
+    expect(html).toContain("330 قرص");
   });
 
   it("keeps fractional boxes, uses actual pack counts rather than a default thirty, and never borrows Supplier settings", () => {
@@ -72,8 +124,9 @@ describe("independent Actual reporting boxes", () => {
       const result = buildItemsAnalytics(data).items[0];
       expect(result.actualBoxes).toBe(15 / pack);
       expect(result.phifBoxes).toBe(30 / 99);
-      expect(result.boxes).toBeNull();
-      expect(result.boxIssues).toContain("incompatible_box_sizes");
+      expect(result.boxes).toBeCloseTo(15 / pack + 30 / 99);
+      expect(result.boxIssues).toEqual([]);
+      expect(result.mixedBoxSizes).toBe(true);
     }
     const data = fixture(15, 30);
     data.settings = [];
@@ -177,7 +230,8 @@ describe("independent Actual reporting boxes", () => {
     data.stocks.push({ ...data.stocks[0], source_stock_id: "other", package_quantity: 60 });
     const result = buildItemsAnalytics(data);
     expect(result.movements.filter(r => r.source === "actual").map(r => r.boxes)).toEqual([1, 0.5]);
-    expect(result.items[0]).toMatchObject({ actualBoxes: null, boxes: null, actualBoxIssues: ["incompatible_box_sizes"] });
+    expect(result.items[0]).toMatchObject({ actualBoxes: 1.5, boxes: 2.5, actualBoxIssues: [], mixedBoxSizes: true });
+    expect(result.items[0].boxGroups).toHaveLength(3);
   });
 
   it("does not change finance, source prices, identities, original invoices or quantities, and exports the same derived boxes", async () => {

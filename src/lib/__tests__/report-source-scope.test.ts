@@ -118,7 +118,7 @@ describe("PHIF Supplier report settings are independent from Actual", () => {
       "لا يوجد سعر بيع PHIF Supplier مسجل",
     );
   });
-  it("keeps Actual's independently documented box size and refuses a mixed total when box sizes differ", () => {
+  it("keeps Actual's independently documented box size and sums mixed box counts", () => {
     const a = tablet("a", "actual-supplier", {
         unit: "TAB",
         dosage_form: "TAB",
@@ -126,7 +126,7 @@ describe("PHIF Supplier report settings are independent from Actual", () => {
       }),
       b = tablet("b");
     const result = analytics([a, b]);
-    expect(result.items[0]).toMatchObject({ actualBoxes: 30 / 28, phifBoxes: 1, boxes: null });
+    expect(result.items[0]).toMatchObject({ actualBoxes: 30 / 28, phifBoxes: 1, boxes: 30 / 28 + 1, mixedBoxSizes: true });
     const changed = analytics([a, b], undefined, { settings: [{ ...setting, units_per_box: 60 }] });
     expect(changed.items[0].actualBoxes).toBe(result.items[0].actualBoxes);
     expect(changed.items[0].phifBoxes).toBe(0.5);

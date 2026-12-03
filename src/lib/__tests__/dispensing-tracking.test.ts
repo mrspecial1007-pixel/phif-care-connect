@@ -193,7 +193,7 @@ describe("dispensing tracking: exact commercial and shared scientific identity",
     rows.find((r) => r.id === "e")!.legacyKey = rows[0].legacyKey;
     expect(buildTrackingReport(rows, input({ item: rows[0].legacyKey })).selected).toBeNull();
   });
-  it("does not merge unknown quantities, true zero or different box sizes", () => {
+  it("keeps unknown quantities and pack-specific quantities distinct while summing converted boxes", () => {
     const row = fixture().rows[0];
     const zero: TrackingMovement = {
       ...row,
@@ -208,9 +208,7 @@ describe("dispensing tracking: exact commercial and shared scientific identity",
     expect(
       trackingSummary([{ ...zero, quantity: null, boxes: null, quantityIssue: "missing" }]),
     ).toMatchObject({ unknownQuantity: 1, boxes: { value: null } });
-    expect(trackingSummary([zero, { ...zero, boxes: 1, boxSize: 28 }]).boxes.state).toBe(
-      "incompatible",
-    );
+    expect(trackingSummary([zero, { ...zero, boxes: 1, boxSize: 28 }]).boxes).toMatchObject({ value: 1, state: "complete", mixedSizes: true });
     const boxes = trackingSummary([
       { ...zero, quantity: 1, unit: "box", packageQuantity: 28 },
       { ...zero, quantity: 2, unit: "box", packageQuantity: 30 },

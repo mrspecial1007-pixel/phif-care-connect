@@ -17,6 +17,8 @@ import { aggregatePhifAnalytics as aggregate, analyticsBoxLabel, dailyPhifAnalyt
 import { analyticsMonths, analyticsComparison, analyticsPeriodQueryKey, validAnalyticsSelection } from "@/lib/phif-analytics-period.helpers";
 import { toast } from "sonner";
 import { PhifAnalyticsReportPreview } from "@/components/analytics/PhifAnalyticsReportPreview";
+import { ACTUAL_UNITS, type ActualUnit } from "@/lib/actual-units.helpers";
+import { REPORT_BOX_REASONS } from "@/lib/report-box-quantity.helpers";
 const boxText = (m: BoxMetric) => m.value == null ? analyticsBoxLabel(m) : fmt(m.value, 3);
 const beneficiaryText = (v: number | null) => v == null ? "غير متاح" : fmt(v);
 
@@ -90,7 +92,7 @@ export function PhifAnalyticsPage() {
   }));
   const comparable = !comparison.months.some(m => m.incompatible);
   const growth = comparison.growth;
-  const top = agg.rankingComplete ? agg.generics.slice(0, 10).map(g => ({
+  const top = agg.rankingComplete ? agg.generics.filter(g => g.identityComplete && g.total.value !== null).slice(0, 10).map(g => ({
     id: g.id, name: `${g.name} ${g.strength}`.trim(), sup: g.sup.value, act: g.act.value
   })) : [];
   const selected = contextChanged ? undefined : agg.generics.find((g) => g.id === open);
@@ -162,6 +164,12 @@ export function PhifAnalyticsPage() {
             {color && <span className="absolute inset-y-0 right-0 w-1" style={{ background: color }} />}
             <div className="flex items-center justify-between text-[11px] text-muted-foreground">{label}<Icon className="h-4 w-4" /></div>
             {loading ? <Skeleton className="mt-2 h-7 w-16" /> : <p className="mt-1 text-2xl font-bold tabular-nums">{current.error ? "غير متاح" : typeof value === "string" ? value : fmt(value, 3)}</p>}
+            {!loading && !current.error && ["إجمالي الصرف (علب)", "PHIF Supplier", "PHIF Actual"].includes(label) && (() => {
+              const metric = label === "PHIF Supplier" ? agg.sup : label === "PHIF Actual" ? agg.act : agg.total;
+              return metric.excluded.length > 0 && <details className="mt-2 text-xs text-amber-800"><summary>{metric.excluded.length} صنف مستبعد: غير موثق / هوية تحتاج مراجعة</summary>
+                {metric.excluded.map(e => <p key={e.identity} className="mt-1 break-words">{e.name}: {e.reasons.map(r => REPORT_BOX_REASONS[r] || r).join("؛ ")}</p>)}
+              </details>;
+            })()}
           </Card>
         ))}
       </div>
@@ -183,7 +191,7 @@ export function PhifAnalyticsPage() {
           )}
         </Panel>
         <Panel title="توزيع المصدر">
-          {loading ? <Skeleton className="h-60" /> : current.error ? <Empty text="بيانات الشهر غير متاحة" /> : agg.total.state !== "complete" ? <Empty text={analyticsBoxLabel(agg.total)} /> : !agg.total.value ? <Empty /> : (
+          {loading ? <Skeleton className="h-60" /> : current.error ? <Empty text="بيانات الشهر غير متاحة" /> : agg.total.value == null ? <Empty text={analyticsBoxLabel(agg.total)} /> : !agg.total.value ? <Empty /> : (
             <div className="relative">
               <ResponsiveContainer width="100%" height={230}>
                 <PieChart><Pie data={[{ name: "PHIF Supplier", value: agg.sup.value }, { name: "PHIF Actual", value: agg.act.value }]} dataKey="value" innerRadius={62} outerRadius={92} paddingAngle={2} stroke="none"><Cell fill={SUP} /><Cell fill={ACT} /></Pie><Tooltip {...tip} formatter={(v: any) => [`${fmt(v, 1)} علبة · ${fmt((v / agg.total.value!) * 100, 1)}%`]} /></PieChart>
@@ -223,7 +231,7 @@ export function PhifAnalyticsPage() {
                 <span className="col-span-2 min-w-0 md:col-span-1"><b className="block truncate">{g.name}</b><span className="text-xs text-muted-foreground">{[g.strength, g.form].filter(Boolean).join(" · ")} · {g.brandCount} اسم تجاري · {g.rows} بند{!g.identityComplete && " · تحتاج مراجعة"}</span></span>
                 <span className="tabular-nums"><span className="text-[11px] text-muted-foreground md:hidden">Supplier: </span>{boxText(g.sup)}</span>
                 <span className="tabular-nums"><span className="text-[11px] text-muted-foreground md:hidden">Actual: </span>{boxText(g.act)}</span>
-                <span className="font-semibold tabular-nums"><span className="text-[11px] font-normal text-muted-foreground md:hidden">الإجمالي: </span>{boxText(g.total)}</span>
+                <span className="font-semibold tabular-nums"><span className="text-[11px] font-normal text-muted-foreground md:hidden">الإجمالي: </span>{boxText(g.total)}{g.total.mixedSizes && <small className="block font-normal">أحجام علب مختلفة</small>}</span>
                 <span className="tabular-nums"><span className="text-[11px] text-muted-foreground md:hidden">المستفيدون: </span>{beneficiaryText(g.beneficiaries.count)}</span>
               </button>
             ))}
@@ -258,10 +266,13 @@ export function PhifAnalyticsPage() {
         <SheetContent side="bottom" dir="rtl" className="max-h-[80vh] overflow-y-auto">
           <SheetHeader><SheetTitle className="text-right">{selected?.name} {selected?.strength} {selected?.form}</SheetTitle></SheetHeader>
           <div className="mt-3 space-y-2">
+            {selected && <p className="text-sm">إجمالي الوحدات: {fmt(selected.units)} · {selected.total.mixedSizes ? "أحجام علب مختلفة" : ""}
+              <span className="block text-xs">{selected.brandList.filter(b => b.boxes.value !== null && b.boxSize).map(b => `${fmt(b.boxes.value, 3)} علبة × ${b.boxSize}`).join(" + ")}</span>
+            </p>}
             {selected?.brandList.map((b) => (
-              <div key={b.brand + b.source} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
-                <div className="min-w-0"><p className="truncate font-semibold">{b.brand}</p><span className="mt-1 inline-flex items-center gap-1 text-[11px] text-muted-foreground"><i className="h-2 w-2 rounded-full" style={{ background: b.source === "phif" ? SUP : ACT }} />{b.source === "phif" ? "PHIF Supplier" : "PHIF Actual"} · {beneficiaryText(b.beneficiaries.count)} مستفيد</span></div>
-                <b className="tabular-nums">{boxText(b.boxes)} <span className="text-xs font-normal text-muted-foreground">علبة</span></b>
+              <div key={JSON.stringify([b.brand, b.company, b.source, b.boxSize, b.baseUnit])} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
+                <div className="min-w-0"><p className="break-words font-semibold">{b.brand}</p>{b.company && <p className="text-xs break-words">{b.company}</p>}<span className="mt-1 inline-flex items-center gap-1 text-[11px] text-muted-foreground"><i className="h-2 w-2 rounded-full" style={{ background: b.source === "phif" ? SUP : ACT }} />{b.source === "phif" ? "PHIF Supplier" : "PHIF Actual"} · {beneficiaryText(b.beneficiaries.count)} مستفيد</span></div>
+                <div className="text-xs">{fmt(b.units)} {ACTUAL_UNITS[b.baseUnit as ActualUnit] || "وحدة غير موثقة"} · عبوة {fmt(b.boxSize)}<b className="block tabular-nums">{boxText(b.boxes)} علبة</b></div>
               </div>
             ))}
           </div>

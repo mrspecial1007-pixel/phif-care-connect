@@ -4,6 +4,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieCh
 import { Printer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { analyticsBoxLabel, type BoxMetric } from "@/lib/phif-analytics.model";
+import { REPORT_BOX_REASONS } from "@/lib/report-box-quantity.helpers";
 
 /**
  * Presentation-only A4 preview of the monthly analytics report.
@@ -106,7 +107,7 @@ export function PhifAnalyticsReportPreview(p: ReportPreviewProps) {
   const { agg } = p;
   const total = 2 + chunks.length + 1;
   const prepared = new Intl.DateTimeFormat("ar-LY-u-nu-latn", { dateStyle: "long", timeStyle: "short" }).format(new Date());
-  const totalOk = agg.total.state === "complete" && agg.total.value > 0;
+  const totalOk = agg.total.value != null && agg.total.value > 0;
   const pct = (m: BoxMetric) => (totalOk && m.value != null ? `${fmt((m.value / agg.total.value) * 100, 1)}%` : "—");
   const dailyGaps = p.daily.some((d) => !d.complete);
   const sheet = { total, pharmacy: p.pharmacy, monthTitle: p.monthTitle };
@@ -118,7 +119,8 @@ export function PhifAnalyticsReportPreview(p: ReportPreviewProps) {
     ["المواد العلمية المؤكدة", fmt(agg.confirmedGenerics)],
   ];
   const quality = [
-    `حالة العبوات: ${analyticsBoxLabel(agg.total)}${agg.total.state !== "complete" ? " — لا تُعرض النسب والترتيب حتى اكتمالها." : "."}`,
+    `حالة العبوات: ${analyticsBoxLabel(agg.total)}.`,
+    ...agg.total.excluded.map((e: BoxMetric["excluded"][number]) => `مستبعد: ${e.name} (${e.reasons.map(r => REPORT_BOX_REASONS[r] || r).join("، ")})`),
     `هويات علمية تحتاج مراجعة: ${fmt(agg.reviewGenerics)}.`,
     agg.beneficiaries.count == null ? "بيانات المستفيدين غير متاحة لبعض البنود، لذا لا يُعرض عدد المستفيدين." : `بنود دون بطاقة: ${fmt(agg.beneficiaries.missing)} · بطاقات غير صالحة: ${fmt(agg.beneficiaries.invalid)}.`,
     ...(dailyGaps ? ["الفجوات في الحركة اليومية تمثل بيانات غير متاحة أو غير متوافقة، وليست صفرًا."] : []),

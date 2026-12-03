@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { actualUnit, actualSourceUnit, type ActualUnit } from "./actual-units.helpers";
-import { actualReportPackages, reportBoxIssues, summarizeReportBoxes } from "./report-box-quantity.helpers";
+import { actualReportPackages, reportBoxIssues, summarizeReportBoxes, reportBoxGroups, reportBoxSourceTotals } from "./report-box-quantity.helpers";
 import {
   resolveReportIdentities,
   reportSettingKey,
@@ -81,6 +81,7 @@ export type AnalyticsRow = {
   strength: string;
   form: string;
   brand: string | null;
+  company?: string | null;
   invoiceId: string;
   invoiceNumber: string | null;
   date: string;
@@ -331,6 +332,7 @@ export function buildItemsAnalytics(input: {
       strength: identity.strength,
       form: identity.form,
       brand: item.brand ?? null,
+      company: actualPackage?.company ?? null,
       invoiceId: invoice.id,
       invoiceNumber: invoice.invoice_number,
       date: String(invoice.dispensing_date || ""),
@@ -460,6 +462,8 @@ export function buildItemsAnalytics(input: {
       actualBoxIssues: reportBoxIssues(rows.filter((r: AnalyticsRow) => r.source === "actual")),
       phifBoxIssues: reportBoxIssues(rows.filter((r: AnalyticsRow) => r.source === "phif")),
       boxIssues: reportBoxIssues(rows),
+      boxGroups: reportBoxGroups(rows),
+      mixedBoxSizes: summarizeReportBoxes(rows).mixedSizes,
       units: total(rows, "units"),
       boxes,
       beneficiaries: rows.every((r: AnalyticsRow) => input.access[r.source].movements)
@@ -529,6 +533,7 @@ export function buildItemsAnalytics(input: {
       ...financialSummary(rows),
     };
   });
+  const boxTotals = reportBoxSourceTotals(movements);
   return {
     items: summaries.filter((s) => s.identityComplete),
     reviewItems: summaries.filter((s) => !s.identityComplete),
@@ -537,15 +542,10 @@ export function buildItemsAnalytics(input: {
     movements,
     historyMovements,
     summary: {
-      actualBoxes: total(
-        movements.filter((r) => r.source === "actual"),
-        "boxes",
-      ),
-      phifBoxes: total(
-        movements.filter((r) => r.source === "phif"),
-        "boxes",
-      ),
-      boxes: total(movements, "boxes"),
+      actualBoxes: boxTotals.act.value,
+      phifBoxes: boxTotals.sup.value,
+      excludedBoxItems: boxTotals.total.excluded,
+      boxes: boxTotals.total.value,
       boxIssues: reportBoxIssues(movements),
       beneficiaries: movements.every((r) => input.access[r.source].movements)
         ? new Set(movements.map((r) => r.card).filter(Boolean)).size

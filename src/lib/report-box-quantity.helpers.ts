@@ -11,6 +11,7 @@ export const REPORT_BOX_REASONS: Record<string, string> = {
   incompatible_box_sizes: "أحجام العلب أو وحداتها غير متوافقة للجمع",
   undocumented_conversion: "تحويل وحدة الكمية إلى علب غير موثق",
   invalid_quantity: "الكمية الأصلية غير صالحة",
+  identity_review: "هوية تحتاج مراجعة",
 };
 
 function count(values: unknown[]) {
@@ -39,6 +40,7 @@ export function actualReportPackages(stocks: any[], pharmacyId?: string) {
   }
   return (item: any, financial: any, baseUnit: ActualUnit | null) => {
     const linked = financial.matched_stock_id == null ? [] : byId.get(String(financial.matched_stock_id)) || [];
+    const companies = [...new Set(linked.map(s => s.company_name).filter((v): v is string => typeof v === "string" && Boolean(v.trim())).map(v => v.trim()))];
     const packages = count([
       item.metadata?.package_quantity, item.metadata?.packageQuantity,
       ...linked.map(s => s.package_quantity),
@@ -50,6 +52,7 @@ export function actualReportPackages(stocks: any[], pharmacyId?: string) {
     const incompatibleUnit = linked.some(s => s.package_quantity != null && s.package_quantity !== ""
       && (!baseUnit || actualUnit(s.dosage_unit) !== baseUnit));
     return {
+      company: companies.length === 1 ? companies[0] : null,
       size: packages.issue || incompatibleUnit ? null : packages.value,
       strips: strips.issue ? null : strips.value,
       issue: packages.issue || (incompatibleUnit ? "package_unit_mismatch" : null),
@@ -58,27 +61,41 @@ export function actualReportPackages(stocks: any[], pharmacyId?: string) {
   };
 }
 
-type BoxRow = {
+export type BoxRow = {
   identity: string; source: string; boxes: number | null; unit: ActualUnit | null;
   boxSize?: number | null; baseUnit?: ActualUnit | null; boxIssue?: string | null;
+  brand?: string | null; company?: string | null; ingredient?: string; strength?: string; form?: string; units?: number | null;
 };
 
-/** Shared totals retain unknown quantities and check compatibility of the known subset. */
+/** Sum independently converted packs; exclude an unresolved identity as a whole. */
 export function summarizeReportBoxes(rows: BoxRow[]) {
   const safe = rows.map(r => ({ ...r, boxes: r.boxes != null && Number.isFinite(r.boxes) && r.boxes >= 0 ? r.boxes : null }));
-  const known = safe.filter(r => r.boxes != null);
-  const issues = [...new Set([...reportBoxIssues(safe), ...reportBoxIssues(known)])];
-  const state = issues.includes("incompatible_box_sizes") || issues.includes("conflicting_package")
+  const identities = new Map<string, typeof safe>();
+  for (const row of safe) {
+    const group = identities.get(row.identity) || [];
+    group.push(row); identities.set(row.identity, group);
+  }
+  const excluded = [...identities.entries()].flatMap(([identity, group]) => {
+    const reasons = reportBoxIssues(group);
+    return reasons.length ? [{ identity, name: [group[0].ingredient || identity, group[0].strength, group[0].form].filter(Boolean).join(" "), reasons }] : [];
+  });
+  const excludedIds = new Set(excluded.map(e => e.identity));
+  const known = safe.filter(r => !excludedIds.has(r.identity));
+  const issues = [...new Set(excluded.flatMap(e => e.reasons))];
+  const state = known.length && excluded.length ? "partial" : issues.includes("incompatible_box_sizes") || issues.includes("conflicting_package")
     ? "incompatible" : issues.length ? "unknown" : "complete";
-  return { value: state === "complete" ? known.reduce((n, r) => n + r.boxes!, 0) : null,
-    state, issues, rows: rows.length, unknown: safe.length - known.length };
+  return { value: known.length || !rows.length ? known.reduce((n, r) => n + r.boxes!, 0) : null,
+    state, issues, rows: rows.length, unknown: safe.filter(r => r.boxes == null).length, excluded,
+    mixedSizes: [...identities.values()].some(group => new Set(group.filter(r => r.boxSize).map(r => r.boxSize)).size > 1) };
 }
 
 export function reportBoxIssues(rows: BoxRow[]): string[] {
   const issues = new Set<string>();
   const identities = new Map<string, BoxRow[]>();
   for (const row of rows) {
-    if (row.boxes == null) issues.add(row.boxIssue || "undocumented_conversion");
+    if (row.identity.includes('"unresolved"')) issues.add("identity_review");
+    if (row.boxIssue) issues.add(row.boxIssue);
+    if (row.boxes == null || !Number.isFinite(row.boxes) || row.boxes < 0) issues.add(row.boxIssue || "undocumented_conversion");
     const group = identities.get(row.identity) || [];
     group.push(row);
     identities.set(row.identity, group);
@@ -86,11 +103,39 @@ export function reportBoxIssues(rows: BoxRow[]): string[] {
   for (const group of identities.values()) {
     if (group.length < 2 || group.some(r => r.boxes == null)) continue;
     const known = group.every(r => r.boxSize && r.baseUnit);
-    const same = new Set(group.map(r => `${r.boxSize}:${r.baseUnit}`)).size === 1;
+    const same = new Set(group.map(r => r.baseUnit)).size === 1;
     // Native, explicitly recorded boxes remain countable on their own source.
     const native = group.every(r => r.unit === "box" && r.boxSize == null)
       && new Set(group.map(r => r.source)).size === 1;
     if (!(known && same) && !native) issues.add("incompatible_box_sizes");
   }
   return [...issues];
+}
+
+/** Group only within an identity; never attribute unnamed scientific dispensing to a brand. */
+export function reportBoxGroups(rows: BoxRow[]) {
+  const groups = new Map<string, BoxRow[]>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.identity, row.source, (row.brand || "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " "), row.company || null, row.boxSize, row.baseUnit]);
+    const group = groups.get(key) || []; group.push(row); groups.set(key, group);
+  }
+  return [...groups.entries()].map(([key, group]) => ({ key, source: group[0].source, brand: group[0].brand || "بدون اسم تجاري",
+    company: group[0].company ?? null, boxSize: group[0].boxSize ?? null, baseUnit: group[0].baseUnit ?? null,
+    units: group.every(r => r.units != null && Number.isFinite(r.units)) ? group.reduce((n, r) => n + r.units!, 0) : null,
+    boxes: summarizeReportBoxes(group).value }));
+}
+
+export function reportBoxSourceTotals(rows: BoxRow[]) {
+  const total = summarizeReportBoxes(rows);
+  const excludedIds = new Set(total.excluded.map(e => e.identity));
+  const source = (name: string) => {
+    const scoped = rows.filter(r => r.source === name);
+    const scopedIds = new Set(scoped.map(r => r.identity));
+    const excluded = total.excluded.filter(e => scopedIds.has(e.identity));
+    const included = scoped.filter(r => !excludedIds.has(r.identity));
+    const result = summarizeReportBoxes(included);
+    return { ...result, value: scoped.length && !included.length ? null : result.value,
+      excluded, rows: scoped.length, state: excluded.length ? included.length ? "partial" : "unknown" : result.state };
+  };
+  return { total, sup: source("phif"), act: source("actual") };
 }

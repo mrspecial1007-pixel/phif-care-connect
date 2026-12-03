@@ -81,6 +81,14 @@ export function ReportBoxQuantities({ row }: { row: any }) {
           </div>
         ))}
       </div>
+      {row.units != null && <p className="text-xs">إجمالي الوحدات: {number(row.units)}</p>}
+      {row.mixedBoxSizes && <p className="text-xs text-muted-foreground">أحجام علب مختلفة</p>}
+      {row.boxGroups?.length > 0 && <details className="text-xs">
+        <summary>تفصيل العبوات حسب المصدر والاسم التجاري</summary>
+        {row.boxGroups.map((g: any) => <p key={g.key} className="break-words py-1">
+          {g.source === "phif" ? "PHIF Supplier" : "PHIF Actual"} · {g.brand}{g.company ? ` · ${g.company}` : ""} · {number(g.units)} {ACTUAL_UNITS[g.baseUnit as ActualUnit] || "وحدة غير موثقة"} · {number(g.boxes)} علبة × {number(g.boxSize)}
+        </p>)}
+      </details>}
       {[["Actual", actualIssues], ["PHIF Supplier", phifIssues], ["الإجمالي", totalIssues]]
         .map(([label, reasons]) => (reasons as string[]).length > 0 && (
           <p key={label as string} className="break-words text-[11px] leading-5 text-amber-800">
@@ -1056,6 +1064,9 @@ function ItemsAnalyticsBody({ view, scope }: { view: AnalyticsView; scope: strin
               )}
               <dl className="mt-3 space-y-3 text-sm">
                 {[["علب Actual", report.data.summary.actualBoxes], ["علب PHIF Supplier", report.data.summary.phifBoxes], ["إجمالي العلب", report.data.summary.boxes], ["المستفيدون", report.data.summary.beneficiaries]].map(([label, value]) => <div key={String(label)} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3"><dt className="text-muted-foreground">{label}</dt><dd className="font-semibold tabular-nums">{number(value as number | null)}</dd></div>)}
+                {report.data.summary.excludedBoxItems?.length > 0 && <div className="text-xs text-amber-800">{report.data.summary.excludedBoxItems.length} صنف مستبعد: غير موثق / هوية تحتاج مراجعة
+                  {report.data.summary.excludedBoxItems.map((e: any) => <p key={e.identity}>{e.name}: {e.reasons.map((r: string) => REPORT_BOX_REASONS[r] || r).join("؛ ")}</p>)}
+                </div>}
               </dl>
             </div>}
             <Button className="w-full" onClick={() => setFiltersOpen(false)}>عرض النتائج</Button>

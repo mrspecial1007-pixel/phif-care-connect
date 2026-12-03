@@ -21,10 +21,10 @@ export function buildPhifAnalyticsPeriod(input: Input, month: string): Analytics
   const buckets = new Map(months.map(m => [m, [] as AnalyticsMovement[]]));
   for (const r of report.movements) {
     // Only server-redacted consumption fields cross this endpoint, without names or financial values.
-    const { id, identity, ingredient, strength, form, brand, invoiceId, date, card, source, boxes,
-      unit, boxSize, baseUnit, boxIssue, beneficiariesAvailable } = r;
-    buckets.get(date.slice(0, 7))?.push({ id, identity, ingredient, strength, form, brand, invoiceId, date,
-      card, source, boxes, unit, boxSize, baseUnit, boxIssue, beneficiariesAvailable });
+    const { id, identity, ingredient, strength, form, brand, company, invoiceId, date, card, source, boxes,
+      unit, units, boxSize, baseUnit, boxIssue, beneficiariesAvailable } = r;
+    buckets.get(date.slice(0, 7))?.push({ id, identity, ingredient, strength, form, brand, company, invoiceId, date,
+      card, source, boxes, unit, units, boxSize, baseUnit, boxIssue, beneficiariesAvailable });
   }
   return { months: months.map(m => ({ month: m, status: "success", movements: buckets.get(m)!, canExport: report.canExport })) };
 }
@@ -42,12 +42,11 @@ export function analyticsComparison(months: string[], period: AnalyticsPeriod | 
     const rows = status === "success" && entry?.status === "success" ? filterAnalyticsMovements(entry.movements, source, identity) : null;
     return { month, status, rows, aggregate: rows ? aggregatePhifAnalytics(rows) : null };
   });
-  const incompatible = analyticsBoxes(data.flatMap(m => m.rows || [])).state === "incompatible";
   const previous = data[4], current = data[5];
   const pairComplete = current?.rows && previous?.rows && analyticsBoxes([...current.rows, ...previous.rows]).state === "complete";
   return { months: data.map(m => ({ ...m,
-    sup: incompatible ? null : m.aggregate?.sup.value ?? null,
-    act: incompatible ? null : m.aggregate?.act.value ?? null,
-    incompatible,
+    sup: m.aggregate?.sup.value ?? null,
+    act: m.aggregate?.act.value ?? null,
+    incompatible: false,
   })), growth: pairComplete ? analyticsGrowth(current.aggregate!.total, previous.aggregate!.total) : null };
 }

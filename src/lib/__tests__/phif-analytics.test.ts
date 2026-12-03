@@ -17,12 +17,12 @@ describe("PHIF Analytics shared quantities and identities", () => {
   it("distinguishes unknown, confirmed zero and incompatible boxes", () => {
     expect(analyticsBoxes([row("a", { boxes: null })])).toMatchObject({ value: null, state: "unknown", rows: 1 });
     expect(analyticsBoxes([row("a", { boxes: 0 })])).toMatchObject({ value: 0, state: "complete" });
-    expect(analyticsBoxes([row("a", { boxSize: 28 }), row("b")])).toMatchObject({ value: null, state: "incompatible" });
+    expect(analyticsBoxes([row("a", { boxSize: 28 }), row("b")])).toMatchObject({ value: 2, state: "complete", mixedSizes: true });
   });
-  it("never masks 28/30 conflicts with an unknown row and uses the report engine", () => {
+  it("accepts 28/30 packs but still excludes identities containing an unknown row", () => {
     const rows = [row("a", { boxSize: 28 }), row("b"), row("c", { boxes: null })];
     expect(analyticsBoxes(rows)).toEqual(summarizeReportBoxes(rows));
-    expect(analyticsBoxes(rows)).toMatchObject({ state: "incompatible", unknown: 1 });
+    expect(analyticsBoxes(rows)).toMatchObject({ state: "unknown", unknown: 1 });
     expect(aggregatePhifAnalytics(rows)).toMatchObject({ rows: 3, rankingComplete: false });
   });
   it("retains known plus unknown rows without presenting a partial total", () => {
@@ -44,7 +44,8 @@ describe("PHIF Analytics shared quantities and identities", () => {
   it("keeps unresolved identity rows but excludes them from confirmed generics/ranking", () => {
     const a = row("a", { identity: JSON.stringify(["metformin", "500mg", "", "unresolved", "a"]), form: "" });
     const data = aggregatePhifAnalytics([a, row("b"), row("c", { identity: JSON.stringify(["metformin", "850mg", "tablet"]) })]);
-    expect(data).toMatchObject({ rows: 3, confirmedGenerics: 2, reviewGenerics: 1, rankingComplete: false });
+    expect(data).toMatchObject({ rows: 3, confirmedGenerics: 2, reviewGenerics: 1, rankingComplete: true, total: { value: 2, state: "partial" } });
+    expect(data.total.excluded).toMatchObject([{ identity: a.identity, reasons: ["identity_review"] }]);
   });
   it("does not turn unknown daily movements into zero; days without movements are zero", () => {
     const data = dailyPhifAnalytics([row("a", { boxes: null })], "2026-09");
