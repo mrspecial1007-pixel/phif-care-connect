@@ -79,6 +79,8 @@
   "devDependencies": {
     "@eslint/js": "^9.32.0",
     "@lovable.dev/vite-tanstack-config": "2.28.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/node": "^22.16.5",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
@@ -92,6 +94,7 @@
     "eslint-plugin-react-refresh": "^0.4.20",
     "fake-indexeddb": "6.2.4",
     "globals": "^15.15.0",
+    "happy-dom": "^21.0.4",
     "nitro": "3.0.260603-beta",
     "postgres": "^4.1.1",
     "prettier": "^3.7.3",

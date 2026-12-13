@@ -37,6 +37,8 @@ import { toast } from "sonner";
 import { DispenseDialog, RemainingConfirmDialog } from "@/components/DispenseFlow";
 import { PhoneSheet } from "@/components/PhoneSheet";
 import { MedicationFollowUpControl } from "@/components/MedicationFollowUpControl";
+import { PatientCareSheet } from "@/components/PatientCareSheet";
+import type { ExternalEvent } from "@/lib/patient-care.helpers";
 import { FOLLOW_UP_MIGRATION_MESSAGE } from "@/lib/phif-medication-follow-up";
 import { daysUntilDate, todayISOLocal } from "@/lib/date";
 import {
@@ -58,6 +60,14 @@ import {
 } from "lucide-react";
 
 export const Route = createFileRoute("/patients/$id")({
+  head: () => ({ meta: [
+    { title: "تفاصيل المستفيد — PHIF Tracker" },
+    { name: "description", content: "سجل المستفيد والعلاجات الخاصة والصرف والمتابعة" },
+    { property: "og:title", content: "تفاصيل المستفيد — PHIF Tracker" },
+    { property: "og:description", content: "سجل المستفيد والعلاجات الخاصة والصرف والمتابعة" },
+    { property: "og:type", content: "website" },
+    { name: "twitter:card", content: "summary" },
+  ] }),
   component: () => (
     <Gate>
       <Detail />
@@ -128,6 +138,8 @@ function Detail() {
   const [editDispenseOpen, setEditDispenseOpen] = useState(false);
   const [selectedTx, setSelectedTx] = useState<any>(null);
   const [favBusy, setFavBusy] = useState(false);
+  const [careMode, setCareMode] = useState<"treatment" | "external" | null>(null);
+  const [externalEvent, setExternalEvent] = useState<ExternalEvent | undefined>();
   const qc = useQueryClient();
   const updatePatient = useServerFn(upsertPatient);
   const archive = useServerFn(archivePatient);
@@ -418,6 +430,10 @@ function Detail() {
         </div>
 
         <div className="space-y-2 pt-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <Button variant="outline" onClick={() => { setExternalEvent(undefined); setCareMode("treatment"); }}><Pill className="ml-2 h-4 w-4" />إدارة العلاجات الخاصة</Button>
+            <Button variant="outline" onClick={() => { setExternalEvent(undefined); setCareMode("external"); }}><Building2 className="ml-2 h-4 w-4" />صرف في صيدلية أخرى</Button>
+          </div>
           {hasTiryaqPhifAccess && (phifMedicationProfile?.items?.length ?? 0) > 0 && (
             <div className="rounded-md border border-cyan-200 bg-cyan-50 p-2 text-xs text-cyan-900">
               توجد فواتير PHIF محفوظة لهذا المستفيد. استخدم "تم الصرف" فقط عند وجود صرف يدوي جديد غير مسجل في PHIF.
@@ -444,7 +460,9 @@ function Detail() {
                 </div>
                 <Badge
                   className={`border-0 ${
-                    h.source === "phif"
+                    h.source === "external"
+                      ? "bg-primary/10 text-primary"
+                      : h.source === "phif"
                       ? "bg-cyan-700 text-white"
                       : h.is_cancelled
                       ? "bg-slate-500 text-white"
@@ -455,7 +473,9 @@ function Detail() {
                       : "bg-success text-success-foreground"
                   }`}
                 >
-                  {h.source === "phif"
+                  {h.source === "external"
+                    ? h.is_cancelled ? "صرف خارجي ملغى" : "صرف خارجي كامل"
+                    : h.source === "phif"
                     ? "PHIF"
                     : h.is_cancelled
                     ? "ملغاة"
@@ -469,7 +489,11 @@ function Detail() {
                   <Building2 className="h-3.5 w-3.5 inline ml-1 text-muted-foreground" />
                   {h.pharmacies?.name ?? "—"}
                 </div>
-                {h.source !== "phif" && !h.is_cancelled && (
+                {h.source === "external" && !h.is_cancelled && <Button size="sm" variant="outline" onClick={() => {
+                  setExternalEvent({ ...h, id: h.external_event_id, dispensing_date: h.dispensing_date.slice(0, 10) });
+                  setCareMode("external");
+                }}>تعديل / إلغاء</Button>}
+                {h.source !== "phif" && h.source !== "external" && !h.is_cancelled && (
                   <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => {
                     setSelectedTx(h);
                     setEditDispenseOpen(true);
@@ -665,7 +689,8 @@ function Detail() {
         </DialogContent>
       </Dialog>
 
-      {selectedTx && (
+      {careMode && <PatientCareSheet patientId={id} patientName={patient.patient_name} mode={careMode} initialEvent={externalEvent} onClose={() => { setCareMode(null); setExternalEvent(undefined); }} />}
+      {selectedTx && selectedTx.source !== "external" && (
         <EditDispenseDialog
           open={editDispenseOpen}
           onOpenChange={setEditDispenseOpen}

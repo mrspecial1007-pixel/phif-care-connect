@@ -14,6 +14,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { daysUntilDate } from "@/lib/date";
 import type { PhifPreparationSummary } from "@/lib/phif-preparation.helpers";
+import { PatientCareSheet } from "./PatientCareSheet";
 
 const TIRYAQ_PHARMACY_NAME = "صيدلية الترياق الشافي";
 
@@ -70,6 +71,7 @@ export function PatientCard({ row, preparation }: { row: PatientStatusRow; prepa
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [dispOpen, setDispOpen] = useState(false);
   const [remOpen, setRemOpen] = useState(false);
+  const [careOpen, setCareOpen] = useState(false);
   const { data: session } = useSession();
   const isPartial = row.current_cycle_status === "Partial";
   const isTiryaq = session?.pharmacy?.name === TIRYAQ_PHARMACY_NAME;
@@ -155,7 +157,7 @@ export function PatientCard({ row, preparation }: { row: PatientStatusRow; prepa
 
   return (
     <>
-      <Card className={`p-3 border-r-4 hover:shadow-md transition ${borderTone(meta.key)} w-full min-w-0 box-border ${row.is_archived ? "opacity-70 bg-muted/40" : ""}`}>
+      <Card className={`p-3 border-r-4 hover:shadow-md transition ${borderTone(meta.key)} w-full min-w-0 box-border ${row.is_archived ? "opacity-70 bg-muted/40" : (row.special_treatments_count ?? 0) > 0 ? "bg-primary/5 ring-1 ring-primary/20" : ""}`}>
         <PatientProfileLink patientId={row.patient_id} className="block w-full min-w-0">
           <div className="flex items-start gap-3 w-full min-w-0">
             <div className="flex-1 min-w-0">
@@ -197,6 +199,7 @@ export function PatientCard({ row, preparation }: { row: PatientStatusRow; prepa
                 <ClipboardList className="ml-1 h-3.5 w-3.5" />للتجهيز: {preparation.itemCount} صنف
               </Badge>}
               {daysNode}
+              {(row.special_treatments_count ?? 0) > 0 && <Button variant="outline" size="sm" className="mt-2 border-primary/30 text-primary" onClick={e => { stop(e); setCareOpen(true); }}>العلاجات الخاصة ({row.special_treatments_count})</Button>}
             </div>
             <div className="flex flex-col gap-1 items-end shrink-0">
               <Badge className={`${meta.color} border-0`}>{meta.label}</Badge>
@@ -231,6 +234,7 @@ export function PatientCard({ row, preparation }: { row: PatientStatusRow; prepa
           )}
         </div>
       </Card>
+      {careOpen && <PatientCareSheet patientId={row.patient_id} patientName={row.patient_name} mode="treatment" onClose={() => setCareOpen(false)} />}
 
       <PhoneSheet 
         open={phoneOpen} 

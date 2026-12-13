@@ -15,3 +15,5 @@
 - Cockpit reuses authorized patient and analytics reads and saved sync metadata; never substitute dispensing totals for unavailable inventory history.
 - Management cockpit inherits the management Gate rather than nesting a second AppShell, to keep one header and one bottom navigation.
 - Preparation conversions live in the shared preparation helper so grouped totals and beneficiary details follow the same unit convention without changing report calculations.
+- Patient-care UI uses the existing patient-care query/mutation hooks, stable record UUIDs and saved versions; external history must never enter internal dispensing editors.
+- Mount patient-care sheets only on demand; list cards reuse server-provided treatment counts to avoid per-card patient-care reads.
