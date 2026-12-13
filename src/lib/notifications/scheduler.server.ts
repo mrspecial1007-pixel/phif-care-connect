@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { pushNotification } from "./push.server";
+import { libyaToday } from "../patient-care.helpers";
 
 export async function processScheduledNotifications() {
   // Use Libya timezone (UTC+2)
@@ -9,7 +10,7 @@ export async function processScheduledNotifications() {
   const currentHour = libyaTime.getHours().toString().padStart(2, '0');
   const currentMinute = libyaTime.getMinutes().toString().padStart(2, '0');
   const currentTime = `${currentHour}:${currentMinute}:00`;
-  const today = libyaTime.toISOString().split('T')[0];
+  const today = libyaToday(now);
 
   let subscriptionsChecked = 0;
   let notificationsSent = 0;
@@ -31,29 +32,30 @@ export async function processScheduledNotifications() {
   // 2. Load operational data for counts
   // We need counts for: due today, due tomorrow, overdue 1-2, partial
   // Excluding archived, suspended, and "Old Follow-up" (> 50 days)
-  const { data: beneficiaries } = await (supabaseAdmin as any)
-    .from("v_patient_status")
-    .select("patient_id, next_due_date, remaining_days, is_archived, is_follow_up_suspended, active_tracks")
-    .eq("is_archived", false)
-    .eq("is_follow_up_suspended", false)
-    .gte("remaining_days", -50);
-
-  if (!beneficiaries) {
-    return { subscriptionsChecked, notificationsSent: 0, duplicatesSkipped: 0 };
-  }
-
-  const dueToday = beneficiaries.filter((b: any) => b.remaining_days === 0).length;
-  const dueTomorrow = beneficiaries.filter((b: any) => b.remaining_days === 1).length;
-  const overdue12 = beneficiaries.filter((b: any) => b.remaining_days === -1 || b.remaining_days === -2).length;
-  const partialCount = beneficiaries.filter((b: any) => (b.active_tracks?.length || 0) > 1).length;
+  const { loadPatientStatusesForPharmacy } = await import("../reads.functions");
+  const byPharmacy = new Map<string, any[]>();
 
   for (const sub of subscriptions) {
+    if (!sub.pharmacy_id) continue;
     // Check quiet hours
     if (sub.quiet_hours_enabled) {
       const start = sub.quiet_hours_start;
       const end = sub.quiet_hours_end;
       if (isTimeBetween(currentTime, start, end)) continue;
     }
+
+    if (!byPharmacy.has(sub.pharmacy_id)) {
+      const { data: pharmacy, error } = await supabaseAdmin.from("pharmacies").select("name").eq("id", sub.pharmacy_id).maybeSingle();
+      if (error || !pharmacy) throw new Error("Notification pharmacy unavailable");
+      const rows = await loadPatientStatusesForPharmacy(supabaseAdmin, sub.pharmacy_id, pharmacy.name);
+      byPharmacy.set(sub.pharmacy_id, rows.filter((b: any) => !b.is_archived && !b.is_follow_up_suspended
+        && b.remaining_days !== null && b.remaining_days >= -50));
+    }
+    const beneficiaries = byPharmacy.get(sub.pharmacy_id)!;
+    const dueToday = beneficiaries.filter(b => b.remaining_days === 0).length;
+    const dueTomorrow = beneficiaries.filter(b => b.remaining_days === 1).length;
+    const overdue12 = beneficiaries.filter(b => b.remaining_days === -1 || b.remaining_days === -2).length;
+    const partialCount = beneficiaries.filter(b => (b.active_tracks?.length || 0) > 1).length;
 
     const tasks = [
       {

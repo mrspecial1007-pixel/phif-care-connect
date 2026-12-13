@@ -11,7 +11,7 @@ export const Route = createFileRoute('/api/public/scheduler')({
           return new Response('Unauthorized', { status: 401 });
         }
 
-        const { processScheduledNotifications } = await import('@/lib/notifications/scheduler.server');
+        const { processScheduledNotifications } = await import('@/lib/notifications/scheduler.server.ts');
         try {
           const result = await processScheduledNotifications();
           return Response.json({
@@ -31,7 +31,7 @@ export const Route = createFileRoute('/api/public/scheduler')({
           return new Response('Unauthorized', { status: 401 });
         }
 
-        const { processScheduledNotifications } = await import('@/lib/notifications/scheduler.server');
+        const { processScheduledNotifications } = await import('@/lib/notifications/scheduler.server.ts');
         try {
           const result = await processScheduledNotifications();
           return Response.json({

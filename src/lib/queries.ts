@@ -59,7 +59,7 @@ export type PatientStatusRow = {
         next_due_date: string | null;
         remaining_days?: number | null;
         status: string;
-        source?: "manual" | "phif" | "manual+phif";
+        source?: "manual" | "phif" | "manual+phif" | "external";
         phif_item_count?: number;
       }[]
     | null;
@@ -69,12 +69,15 @@ export type PatientStatusRow = {
         next_due_date: string | null; 
         remaining_days?: number | null; 
         status: string;
-        source?: "manual" | "phif" | "manual+phif";
+        source?: "manual" | "phif" | "manual+phif" | "external";
         phif_item_count?: number;
       }[]
     | null;
   phif_due_summaries?: { next_due_date: string; item_count: number; days_until_due: number | null }[];
   phif_nearest_due_item_count?: number;
+  special_treatments_count?: number;
+  patient_care_available?: boolean;
+  external_dispensing_date?: string;
   phif_preparation_items?: import("./phif-preparation-list.helpers").PreparationItem[];
   phif_preparation_issue?: string | null;
   last_pharmacy_id: string | null;

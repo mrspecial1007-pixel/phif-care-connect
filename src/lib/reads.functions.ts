@@ -23,6 +23,8 @@ import { authorizePatientForSessionPharmacy, patientAccessSetsForSession, TIRYAQ
 import { buildPhifMedicationProfileFromRows, phifMedicationIdentityKey } from "@/lib/phif-invoices.functions";
 import { buildPreparationItems, preparationIdentityContext, type PreparationItem } from "@/lib/phif-preparation-list.helpers";
 import { loadMedicationFollowUps } from "@/lib/phif-medication-follow-up";
+import { loadPatientCare } from "./patient-care.server";
+import { externalProfile, externalTracks, externalHistory } from "./patient-care.helpers";
 
 const idSchema = z.object({ id: z.string().uuid() });
 
@@ -159,6 +161,8 @@ function resetManualOperationalStatus(row: any) {
 }
 
 async function loadPatientPhifProfile(admin: any, pharmacyId: string, patientId: string, insuranceCardNumber?: string | null, manualTransactions: any[] = []) {
+  const care = await loadPatientCare(admin, pharmacyId, [patientId]);
+  const event = care.forPatient(patientId).event;
   const cards = await loadPatientInsuranceCards(admin, patientId, insuranceCardNumber);
   const invoicesById = new Map<string, any>();
   const byPatient = await admin
@@ -185,14 +189,14 @@ async function loadPatientPhifProfile(admin: any, pharmacyId: string, patientId:
 
   const invoices = [...invoicesById.values()];
   const invoiceIds = (invoices ?? []).map((invoice: any) => invoice.id);
-  if (invoiceIds.length === 0) return buildPhifMedicationProfileFromRows([], [], manualTransactions);
+  if (invoiceIds.length === 0) return externalProfile(buildPhifMedicationProfileFromRows([], [], manualTransactions), event);
 
   const [items, followUps] = await Promise.all([
     loadPhifStatusItems(admin, invoiceIds),
     loadMedicationFollowUps(admin, pharmacyId, [patientId]),
   ]);
 
-  return buildPhifMedicationProfileFromRows(invoices ?? [], items, manualTransactions, followUps.rows);
+  return externalProfile(buildPhifMedicationProfileFromRows(invoices ?? [], items, manualTransactions, followUps.rows), event);
 }
 
 async function loadPatientInsuranceCards(admin: any, patientId: string, currentCard?: string | null) {
@@ -276,7 +280,7 @@ type StatusPhifProfile = ReturnType<typeof buildPhifMedicationProfileFromRows> &
   preparation_items: PreparationItem[]; preparation_issue: string | null;
 };
 
-async function loadPhifStatusProfiles(admin: any, pharmacyId: string, rows: any[]) {
+async function loadPhifStatusProfiles(admin: any, pharmacyId: string, rows: any[], care: Awaited<ReturnType<typeof loadPatientCare>>) {
   const patients = rows.map((row) => ({
     id: row.patient_id,
     card: row.insurance_card_number ?? null,
@@ -343,7 +347,7 @@ async function loadPhifStatusProfiles(admin: any, pharmacyId: string, rows: any[
   const preparationSettings = preparationIssue ? [] : settings;
   const preparationContext = preparationIdentityContext(items, pharmacyId, preparationSettings);
   for (const [patientId, group] of byPatient) {
-    const profile = buildPhifMedicationProfileFromRows(group.invoices, group.items, [], followUps.rows.filter((row) => row.patient_id === patientId));
+    const profile = externalProfile(buildPhifMedicationProfileFromRows(group.invoices, group.items, [], followUps.rows.filter((row) => row.patient_id === patientId)), care.forPatient(patientId).event);
     profiles.set(patientId, { ...profile, preparation_items: buildPreparationItems(profile.items, group.items,
       phifMedicationIdentityKey, pharmacyId, preparationSettings, group.invoices, preparationContext), preparation_issue: preparationIssue });
   }
@@ -352,6 +356,11 @@ async function loadPhifStatusProfiles(admin: any, pharmacyId: string, rows: any[
 
 export const listPatientStatuses = createServerFn({ method: "GET" }).handler(async () => {
   const { pharmacy_id, pharmacy_name, admin } = await ctx();
+  return loadPatientStatusesForPharmacy(admin, pharmacy_id, pharmacy_name);
+});
+
+/** Server internal entry point shared by authenticated reads and the notification scheduler. */
+export async function loadPatientStatusesForPharmacy(admin: any, pharmacy_id: string, pharmacy_name: string) {
   const { served, anyTx, excluded, accessTableEnforced } = await patientAccessSetsForSession(admin, pharmacy_id);
   const rows: any[] = [];
   const PAGE = 1000;
@@ -369,10 +378,20 @@ export const listPatientStatuses = createServerFn({ method: "GET" }).handler(asy
     !excluded.has(r.patient_id)
     && (accessTableEnforced ? served.has(r.patient_id) : served.has(r.patient_id) || !anyTx.has(r.patient_id))
   );
-  if (pharmacy_name !== TIRYAQ_PHARMACY_NAME) return filtered;
+  const care = await loadPatientCare(admin, pharmacy_id, filtered.map((r: any) => r.patient_id));
+  const withCare = (row: any) => {
+    const supplement = care.forPatient(row.patient_id);
+    const tracks = externalTracks(row.tracks ?? row.active_tracks ?? [], supplement.event);
+    const nearest = pickDisplayDueTrack(tracks);
+    return { ...row, special_treatments_count: supplement.special_treatments_count, patient_care_available: care.available,
+      ...(supplement.event ? { tracks, active_tracks: tracks, active_tracks_count: tracks.length,
+        next_due_date: nearest?.next_due_date ?? null, remaining_days: nearest?.remaining_days ?? null,
+        external_dispensing_date: supplement.event.dispensing_date } : {}) };
+  };
+  if (pharmacy_name !== TIRYAQ_PHARMACY_NAME) return filtered.map(withCare);
 
   const [phifProfiles, cardsByPatient] = await Promise.all([
-    loadPhifStatusProfiles(admin, pharmacy_id, filtered),
+    loadPhifStatusProfiles(admin, pharmacy_id, filtered, care),
     loadPatientInsuranceCardsByIds(
       admin,
       filtered.map((row: any) => ({ id: row.patient_id, card: row.insurance_card_number ?? null })),
@@ -384,7 +403,7 @@ export const listPatientStatuses = createServerFn({ method: "GET" }).handler(asy
       status: card === row.insurance_card_number ? "current" : "previous",
     }));
     const profile = phifProfiles.get(row.patient_id);
-    if (!profile || profile.items.length === 0) return { ...resetManualOperationalStatus(row), insurance_cards };
+    if (!profile || (!profile.items.length && !profile.due_summaries.length)) return withCare({ ...resetManualOperationalStatus(row), insurance_cards });
 
     const phifTracks = phifDueSummariesToTracks(profile.due_summaries);
     const nearestTrack = pickDisplayDueTrack(phifTracks);
@@ -394,7 +413,7 @@ export const listPatientStatuses = createServerFn({ method: "GET" }).handler(asy
       .sort()
       .at(-1) ?? null;
 
-    return {
+    return withCare({
       ...resetManualOperationalStatus(row),
       insurance_cards,
       next_due_date: nearestTrack?.next_due_date ?? null,
@@ -409,9 +428,9 @@ export const listPatientStatuses = createServerFn({ method: "GET" }).handler(asy
       phif_preparation_items: profile.preparation_items,
       phif_preparation_issue: profile.preparation_issue,
       phif_nearest_due_item_count: profile.nearest_due_item_count,
-    };
+    });
   });
-});
+}
 
 export const getPatient = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => idSchema.parse(d))
@@ -419,7 +438,9 @@ export const getPatient = createServerFn({ method: "POST" })
     const { pharmacy_id, admin } = await ctx();
     if (!(await authorizePatient(admin, pharmacy_id, data.id))) return null;
     const { data: row } = await admin.from("patients").select("*").eq("id", data.id).maybeSingle();
-    return row ?? null;
+    if (!row) return null;
+    const care = await loadPatientCare(admin, pharmacy_id, [data.id]);
+    return { ...row, special_treatments_count: care.forPatient(data.id).special_treatments_count, patient_care_available: care.available };
   });
 
 export const getPatientHistory = createServerFn({ method: "POST" })
@@ -440,10 +461,13 @@ export const getPatientHistory = createServerFn({ method: "POST" })
       admin.from("patients").select("insurance_card_number").eq("id", data.id).maybeSingle(),
     ]);
     const manualRows = rows ?? [];
-    if (pharmacy_name !== TIRYAQ_PHARMACY_NAME) return manualRows;
+    const care = await loadPatientCare(admin, pharmacy_id, [data.id]);
+    const externalRows = externalHistory(care.events, pharmacy_id);
+    const sortHistory = (entries: any[]) => entries.sort((a, b) => String(b.dispensing_date ?? "").localeCompare(String(a.dispensing_date ?? "")));
+    if (pharmacy_name !== TIRYAQ_PHARMACY_NAME) return sortHistory([...manualRows, ...externalRows]);
 
     const profile = await loadPatientPhifProfile(admin, pharmacy_id, data.id, patient?.insurance_card_number ?? null, manualRows);
-    return buildPhifHistoryRows(profile, pharmacy_id, TIRYAQ_PHARMACY_NAME).sort((a: any, b: any) =>
+    return [...buildPhifHistoryRows(profile, pharmacy_id, TIRYAQ_PHARMACY_NAME), ...externalRows].sort((a: any, b: any) =>
       String(b.dispensing_date ?? "").localeCompare(String(a.dispensing_date ?? "")),
     );
   });
@@ -486,7 +510,10 @@ export const getPatientDueTracks = createServerFn({ method: "POST" })
       next_due_date: t.next_due_date as string,
       status: t.status as string,
     }));
-    if (pharmacy_name !== TIRYAQ_PHARMACY_NAME) return manualTracks;
+    if (pharmacy_name !== TIRYAQ_PHARMACY_NAME) {
+      const care = await loadPatientCare(admin, pharmacy_id, [data.id]);
+      return externalTracks(manualTracks, care.forPatient(data.id).event);
+    }
     const profile = await loadPatientPhifProfile(admin, pharmacy_id, data.id, patient?.insurance_card_number ?? null);
     return phifDueSummariesToTracks(profile.due_summaries);
   });
@@ -512,7 +539,11 @@ export const getPatientTimeline = createServerFn({ method: "POST" })
         .eq("pharmacy_id", pharmacy_id)
         .order("created_at", { ascending: false }),
     ]);
+    const care = await loadPatientCare(admin, pharmacy_id, [data.id]);
     return [
+      ...care.events.map(e => ({ id: `external:${e.id}`, date: `${e.dispensing_date}T12:00:00Z`, type: "external_dispense",
+        title: e.is_cancelled ? "صرف خارجي ملغى" : "صرف كامل في صيدلية أخرى", pharmacy: e.pharmacy_name,
+        details: e.notes, is_cancelled: e.is_cancelled })),
       ...(tx.data ?? []).map((t: any) => ({
         id: t.id,
         date: t.created_at,

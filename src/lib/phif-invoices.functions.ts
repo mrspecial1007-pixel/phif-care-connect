@@ -1176,6 +1176,11 @@ export const getPatientPhifMedicationProfile = createServerFn({ method: "POST" }
 
     const cards = await patientInsuranceCards(db, data.patientId, patient.insurance_card_number);
 
+    const { loadPatientCare } = await import("./patient-care.server");
+    const { externalProfile } = await import("./patient-care.helpers");
+    const care = await loadPatientCare(db, pharmacy_id, [data.patientId]);
+    const externalEvent = care.forPatient(data.patientId).event;
+
     const [invoices, { data: manualTransactions, error: txError }] = await Promise.all([
       phifInvoicesForPatientCards(db, pharmacy_id, data.patientId, cards, 500),
       db
@@ -1190,7 +1195,7 @@ export const getPatientPhifMedicationProfile = createServerFn({ method: "POST" }
 
     const invoiceIds = (invoices ?? []).map((invoice: any) => invoice.id);
     if (invoiceIds.length === 0) {
-      return buildPhifMedicationProfileFromRows([], [], manualTransactions ?? []);
+      return externalProfile(buildPhifMedicationProfileFromRows([], [], manualTransactions ?? []), externalEvent);
     }
 
     const { loadPhifStatusItems } = await import("@/lib/reads.functions");
@@ -1198,7 +1203,7 @@ export const getPatientPhifMedicationProfile = createServerFn({ method: "POST" }
       loadPhifStatusItems(db, invoiceIds),
       loadMedicationFollowUps(db, pharmacy_id, [data.patientId]),
     ]);
-    return { ...buildPhifMedicationProfileFromRows(invoices ?? [], items, manualTransactions ?? [], followUps.rows),
+    return { ...externalProfile(buildPhifMedicationProfileFromRows(invoices ?? [], items, manualTransactions ?? [], followUps.rows), externalEvent),
       follow_up_available: followUps.available };
   });
 
