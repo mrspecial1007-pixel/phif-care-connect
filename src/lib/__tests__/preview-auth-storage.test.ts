@@ -13,7 +13,7 @@ function environment(host = "id-preview--c9c49a77-15ee-4b01-b97f-8592fb126678.lo
   vi.stubGlobal("location", { hostname: host, ancestorOrigins: ["https://lovable.dev"] });
   vi.stubGlobal("document", { referrer: "https://lovable.dev/projects/test" });
   const reply = (request: any, value: string | null, origin = "https://lovable.dev", requestId = request.requestId) => {
-    for (const handler of [...listeners]) handler({ origin, data: { type: "lovable-preview-auth:result", requestId, ok: true, value } });
+    for (const handler of [...listeners]) handler({ source: parent, origin, data: { type: "lovable-preview-auth:result", requestId, ok: true, value } });
   };
   return { storage, parent, reply, listeners };
 }

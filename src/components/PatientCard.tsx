@@ -157,7 +157,7 @@ export function PatientCard({ row, preparation }: { row: PatientStatusRow; prepa
 
   return (
     <>
-      <Card className={`p-3 border-r-4 hover:shadow-md transition ${borderTone(meta.key)} w-full min-w-0 box-border ${row.is_archived ? "opacity-70 bg-muted/40" : (row.special_treatments_count ?? 0) > 0 ? "bg-primary/5 ring-1 ring-primary/20" : ""}`}>
+      <Card className={`p-3 border-r-4 hover:shadow-md transition ${borderTone(meta.key)} w-full min-w-0 box-border ${row.is_archived ? "opacity-70 bg-muted/40" : ""} ${!row.is_archived && (row.special_treatments_count ?? 0) > 0 ? "bg-primary/5 ring-1 ring-primary/20" : ""}`}>
         <PatientProfileLink patientId={row.patient_id} className="block w-full min-w-0">
           <div className="flex items-start gap-3 w-full min-w-0">
             <div className="flex-1 min-w-0">
@@ -199,7 +199,6 @@ export function PatientCard({ row, preparation }: { row: PatientStatusRow; prepa
                 <ClipboardList className="ml-1 h-3.5 w-3.5" />للتجهيز: {preparation.itemCount} صنف
               </Badge>}
               {daysNode}
-              {(row.special_treatments_count ?? 0) > 0 && <Button variant="outline" size="sm" className="mt-2 border-primary/30 text-primary" onClick={e => { stop(e); setCareOpen(true); }}>العلاجات الخاصة ({row.special_treatments_count})</Button>}
             </div>
             <div className="flex flex-col gap-1 items-end shrink-0">
               <Badge className={`${meta.color} border-0`}>{meta.label}</Badge>
@@ -211,6 +210,7 @@ export function PatientCard({ row, preparation }: { row: PatientStatusRow; prepa
             </div>
           </div>
         </PatientProfileLink>
+        {(row.special_treatments_count ?? 0) > 0 && <Button variant="outline" size="sm" className="mt-2 border-primary/30 text-primary" onClick={e => { stop(e); setCareOpen(true); }}>العلاجات الخاصة ({row.special_treatments_count})</Button>}
 
         <div className="mt-3">
           {isTiryaq ? (
