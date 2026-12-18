@@ -13,8 +13,8 @@ export function QuickSearchFab() {
   const inputRef = useRef<HTMLInputElement>(null);
   const nav = useNavigate();
   const loc = useLocation();
-  const { data: rows } = usePatientStatuses();
   const hideFab = loc.pathname === "/" || loc.pathname.startsWith("/patients") || loc.pathname.startsWith("/phif-invoices/");
+  const { data: rows } = usePatientStatuses(open && !hideFab);
 
   useEffect(() => {
     if (open) setTimeout(() => inputRef.current?.focus(), 50);

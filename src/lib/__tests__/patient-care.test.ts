@@ -72,8 +72,8 @@ describe("scoped paged reads", () => {
     const db = { from: (table: string) => {
       const q: any = { select: () => q, eq: (k: string, v: string) => { calls.push([k,v]); return q; },
         in: (k: string, v: string[]) => { calls.push([k,v]); return q; }, order: () => q,
-        range: (from: number) => ({ data: table === "external_dispensing_events" ? [event] : from === 0
-          ? Array.from({ length: 500 }, (_, i) => ({ patient_id: "p", is_deleted: i === 0 })) : [{ patient_id: "p", is_deleted: false }], error: null }) };
+        range: (from: number) => ({ data: table === "external_dispensing_events" ? (from === 0 ? [event] : []) : from === 0
+          ? Array.from({ length: 500 }, (_, i) => ({ id: String(i), patient_id: "p", is_deleted: i === 0 })) : from === 500 ? [{ id: "500", patient_id: "p", is_deleted: false }] : [], error: null }) };
       return q;
     } };
     const result = await loadPatientCare(db, "pharmacy", ["p"]);

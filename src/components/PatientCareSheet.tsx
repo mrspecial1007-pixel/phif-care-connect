@@ -27,7 +27,7 @@ export function PatientCareSheet({ patientId, patientName, mode, onClose, initia
 }) {
   const { data: session } = useSession();
   const care = usePatientCare(patientId, session?.pharmacy?.id ?? "");
-  const { data: tracks } = usePatientDueTracks(patientId);
+  const { data: tracks } = usePatientDueTracks(patientId, mode === "external");
   const mutation = usePatientCareMutation();
   const allowed = !!session?.unlocked && (session.pharmacy.name !== "صيدلية الترياق الشافي" ||
     !session.user || session.user.role === "legacy" || hasPermission(session.user.role, session.user.permissions, "dispensing_write"));

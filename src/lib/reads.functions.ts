@@ -378,7 +378,7 @@ export async function loadPatientStatusesForPharmacy(admin: any, pharmacy_id: st
     !excluded.has(r.patient_id)
     && (accessTableEnforced ? served.has(r.patient_id) : served.has(r.patient_id) || !anyTx.has(r.patient_id))
   );
-  const care = await loadPatientCare(admin, pharmacy_id, filtered.map((r: any) => r.patient_id));
+  const care = await loadPatientCare(admin, pharmacy_id, filtered.map((r: any) => r.patient_id), { summary: true });
   const withCare = (row: any) => {
     const supplement = care.forPatient(row.patient_id);
     const tracks = externalTracks(row.tracks ?? row.active_tracks ?? [], supplement.event);

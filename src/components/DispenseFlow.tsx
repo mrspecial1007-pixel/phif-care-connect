@@ -28,6 +28,7 @@ import { toast } from "sonner";
 import { recordDispensing } from "@/lib/dispensing.functions";
 import { useSession, usePatientDueTracks } from "@/lib/queries";
 import { todayISOLocal } from "@/lib/date";
+import { refreshDispensingTracks } from "@/lib/dispensing-readiness.helpers";
 
 function todayISO() {
   return todayISOLocal();
@@ -53,7 +54,7 @@ export function DispenseDialog({
   cardNumber?: string | null;
 }) {
   const { data: session } = useSession();
-  const { data: dueTracks } = usePatientDueTracks(patientId);
+  const { data: dueTracks, refetch: refreshTracks } = usePatientDueTracks(patientId, open);
   const qc = useQueryClient();
   const dispense = useServerFn(recordDispensing);
 
@@ -82,6 +83,9 @@ export function DispenseDialog({
         typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(),
       );
     }
+  }, [open]);
+  useEffect(() => {
+    if (open && dueTracks) setTrackId(id => dueTracks.some(t => t.id === id) ? id : dueTracks[0]?.id ?? "");
   }, [open, dueTracks]);
 
   const pharmacyName = session?.unlocked ? session.pharmacy.name : "—";
@@ -91,6 +95,7 @@ export function DispenseDialog({
     if (allDispensed === null) return;
     setBusy(true);
     try {
+      await refreshDispensingTracks(dueTracks, refreshTracks);
       const res: any = await dispense({
         data: {
           patient_id: patientId,
@@ -131,6 +136,9 @@ export function DispenseDialog({
         qc.invalidateQueries({ queryKey: ["patient_status"] }),
       ]);
       onOpenChange(false);
+    } catch (error) {
+      setStep("form");
+      toast.error(error instanceof Error ? error.message : "تعذر تسجيل الصرف");
     } finally {
       setBusy(false);
     }
@@ -397,7 +405,7 @@ export function RemainingConfirmDialog({
 }) {
   const [busy, setBusy] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState("");
-  const { data: dueTracks } = usePatientDueTracks(patientId);
+  const { data: dueTracks, refetch: refreshTracks } = usePatientDueTracks(patientId, open);
   const [selectedTrackId, setSelectedTrackId] = useState<string>("");
   const qc = useQueryClient();
   const dispense = useServerFn(recordDispensing);
@@ -409,11 +417,15 @@ export function RemainingConfirmDialog({
       );
       setSelectedTrackId(dueTracks?.[0]?.id ?? "");
     }
+  }, [open]);
+  useEffect(() => {
+    if (open && dueTracks) setSelectedTrackId(id => dueTracks.some(t => t.id === id) ? id : dueTracks[0]?.id ?? "");
   }, [open, dueTracks]);
 
   async function confirmYes() {
     setBusy(true);
     try {
+      await refreshDispensingTracks(dueTracks, refreshTracks);
       const res: any = await dispense({
         data: {
           patient_id: patientId,
@@ -434,6 +446,8 @@ export function RemainingConfirmDialog({
         qc.invalidateQueries({ queryKey: ["patient_status"] }),
       ]);
       onOpenChange(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر تسجيل الصرف");
     } finally {
       setBusy(false);
     }
@@ -472,7 +486,7 @@ export function RemainingConfirmDialog({
 
         <AlertDialogFooter className="gap-2">
           <AlertDialogCancel disabled={busy}>لا</AlertDialogCancel>
-          <AlertDialogAction onClick={confirmYes} disabled={busy}>
+          <AlertDialogAction onClick={event => { event.preventDefault(); void confirmYes(); }} disabled={busy}>
             {busy ? "جاري التسجيل…" : "نعم"}
           </AlertDialogAction>
         </AlertDialogFooter>

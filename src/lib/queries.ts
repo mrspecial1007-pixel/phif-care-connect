@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { currentSession } from "@/lib/auth.functions";
 import { daysUntilDate } from "@/lib/date";
+import { patientListCacheOptions, patientSessionScope } from "./patient-cache.helpers";
 import {
   listPatientStatuses,
   getPatient,
@@ -87,9 +88,13 @@ export type PatientStatusRow = {
   is_shared: boolean;
 };
 
-export function usePatientStatuses() {
+export function usePatientStatuses(enabled = true) {
+  const session = useSession();
+  const scope = session.isError ? null : patientSessionScope(session.data);
   return useQuery({
-    queryKey: ["patient_status"],
+    ...patientListCacheOptions,
+    enabled: enabled && !!scope,
+    queryKey: ["patient_status", scope],
     queryFn: async (): Promise<PatientStatusRow[]> => {
       const rows = (await listPatientStatuses()) as unknown as PatientStatusRow[];
       return rows.map((row) => {
@@ -106,10 +111,6 @@ export function usePatientStatuses() {
           remaining_days: display?.remaining_days ?? null };
       });
     },
-    staleTime: 15_000,
-    refetchInterval: 60_000,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: "always",
   });
 }
 
@@ -129,10 +130,14 @@ export function usePatientHistory(id: string | undefined) {
   });
 }
 
-export function usePatientDueTracks(id: string | undefined) {
+export function usePatientDueTracks(id: string | undefined, enabled = true) {
+  const session = useSession();
+  const scope = session.isError ? null : patientSessionScope(session.data);
   return useQuery({
-    enabled: !!id,
-    queryKey: ["patient_due_tracks", id],
+    enabled: enabled && !!id && !!scope,
+    queryKey: ["patient_due_tracks", id, scope],
+    staleTime: 0,
+    refetchOnWindowFocus: false,
     queryFn: async () => await getPatientDueTracks({ data: { id: id! } }),
   });
 }

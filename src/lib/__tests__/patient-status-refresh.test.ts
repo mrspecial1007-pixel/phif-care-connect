@@ -51,8 +51,11 @@ describe("PHIF active beneficiary status", () => {
 
   it("refreshes on return and periodically without requiring a page reload", () => {
     const source = readFileSync("src/lib/queries.ts", "utf8");
-    expect(source).toContain("refetchInterval: 60_000");
-    expect(source).toContain('refetchOnWindowFocus: "always"');
+    expect(source).toContain("...patientListCacheOptions");
+    const cache = readFileSync("src/lib/patient-cache.helpers.ts", "utf8");
+    expect(cache).toContain("refetchInterval: 5 * 60_000");
+    expect(cache).toContain("refetchOnWindowFocus: true");
+    expect(cache).toContain("refetchIntervalInBackground: false");
     expect(source).toContain("daysUntilDate(summary.next_due_date)");
     const dashboard = readFileSync("src/routes/index.tsx", "utf8");
     expect(dashboard).not.toContain("sorted.slice(0, 500)");

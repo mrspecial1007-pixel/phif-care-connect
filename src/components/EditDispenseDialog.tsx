@@ -55,6 +55,7 @@ export function EditDispenseDialog({
       });
       if (res.ok) {
         toast.success("تم تحديث عملية الصرف");
+        qc.invalidateQueries({ queryKey: ["patient_status"] });
         qc.invalidateQueries({ queryKey: ["patient_history", patientId] });
         qc.invalidateQueries({ queryKey: ["patient_due_tracks", patientId] });
         qc.invalidateQueries({ queryKey: ["patient", patientId] });
@@ -82,6 +83,7 @@ export function EditDispenseDialog({
       });
       if (res.ok) {
         toast.success("تم إلغاء عملية الصرف");
+        qc.invalidateQueries({ queryKey: ["patient_status"] });
         qc.invalidateQueries({ queryKey: ["patient_history", patientId] });
         qc.invalidateQueries({ queryKey: ["patient_due_tracks", patientId] });
         qc.invalidateQueries({ queryKey: ["patient", patientId] });
