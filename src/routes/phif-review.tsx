@@ -19,6 +19,10 @@ import {
 } from "@/lib/phif-invoices.functions";
 import { AlertTriangle, Loader2, RotateCcw, Search, UserPlus, UserRoundCheck, XCircle } from "lucide-react";
 import { toast } from "sonner";
+import { findPhifCardChanges } from "@/lib/phif-card-change.functions";
+import { useCardChangeQueue } from "@/lib/phif-card-change.queue";
+import { PhifCardChangeReview, invalidateCardChange } from "@/components/PhifCardChangeReview";
+import { cardChangeConfirmation } from "@/lib/phif-card-change.helpers";
 
 export const Route = createFileRoute("/phif-review")({
   component: () => (
@@ -29,6 +33,9 @@ export const Route = createFileRoute("/phif-review")({
 });
 
 function PhifReviewPage() {
+  const findCardChanges = useServerFn(findPhifCardChanges);
+  const [cardChanges, setCardChanges] = useCardChangeQueue();
+  const [loadingCards, setLoadingCards] = useState(false);
   const listCases = useServerFn(listPhifReviewCases);
   const [search, setSearch] = useState("");
   const [includeRejected, setIncludeRejected] = useState(false);
@@ -41,6 +48,16 @@ function PhifReviewPage() {
 
   return (
     <div className="space-y-4 pb-20" dir="rtl">
+      <PhifCardChangeReview reviews={cardChanges} onChange={setCardChanges} />
+      <Button variant="outline" disabled={loadingCards} onClick={async () => {
+        setLoadingCards(true);
+        try {
+          const rows = await findCardChanges({ data: { includeDismissed: true } });
+          setCardChanges(rows);
+          if (!rows.length) toast.info("لا توجد اقتراحات مؤكدة المرشح؛ تبقى الحالات الأخرى للمراجعة اليدوية");
+        } catch (e) { toast.error(e instanceof Error ? e.message : "تعذر تحميل الاقتراحات"); }
+        finally { setLoadingCards(false); }
+      }}>مراجعة اقتراحات تغيير البطاقات</Button>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold">مراجعة فواتير PHIF</h1>
@@ -255,6 +272,7 @@ function LinkPatientDialog({
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<any>(null);
   const [confirmMismatch, setConfirmMismatch] = useState(false);
+  const [fingerprint, setFingerprint] = useState<string>();
   const searchPatients = useServerFn(searchPhifLinkPatients);
   const linkPatient = useServerFn(linkPhifInvoicesToPatient);
   const qc = useQueryClient();
@@ -263,6 +281,7 @@ function LinkPatientDialog({
     setSearch(reviewCase.beneficiary_name ?? "");
     setSelected(null);
     setConfirmMismatch(false);
+    setFingerprint(undefined);
   }, [open, reviewCase.beneficiary_name]);
   const { data: patients, isFetching } = useQuery({
     enabled: open && search.trim().length > 0,
@@ -276,11 +295,13 @@ function LinkPatientDialog({
           insurance_card_number: reviewCase.insurance_card_number,
           patient_id: selected.id,
           confirm_card_mismatch: confirmMismatch,
+          fingerprint,
         },
       }),
     onSuccess: async (result) => {
       if (!result.ok && result.needs_confirmation) {
-        setConfirmMismatch(true);
+        setFingerprint(result.fingerprint);
+        setConfirmMismatch(false);
         toast.warning(result.message);
         return;
       }
@@ -288,11 +309,7 @@ function LinkPatientDialog({
       onOpenChange(false);
       setSelected(null);
       setConfirmMismatch(false);
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ["phif_review_cases"] }),
-        qc.invalidateQueries({ queryKey: ["phif_invoices_archive"] }),
-        qc.invalidateQueries({ queryKey: ["patient_phif_invoices"] }),
-      ]);
+      await invalidateCardChange(qc);
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -319,6 +336,7 @@ function LinkPatientDialog({
                 onClick={() => {
                   setSelected(patient);
                   setConfirmMismatch(false);
+                  setFingerprint(undefined);
                 }}
                 className={`rounded-md border p-2 text-right text-sm ${selected?.id === patient.id ? "border-primary bg-primary/5" : ""}`}
               >
@@ -327,22 +345,22 @@ function LinkPatientDialog({
               </button>
             ))}
           </div>
-          {selected && selected.insurance_card_number !== reviewCase.insurance_card_number && (
+          {selected && fingerprint && (
             <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
               <div className="flex items-center gap-2 font-medium">
                 <AlertTriangle className="h-4 w-4" />
-                رقم بطاقة المستفيد مختلف عن رقم بطاقة الفاتورة.
+                {cardChangeConfirmation} البطاقة السابقة المعروفة لا تُعاد تفعيلها.
               </div>
               <label className="mt-2 flex items-center gap-2">
                 <input type="checkbox" checked={confirmMismatch} onChange={(event) => setConfirmMismatch(event.target.checked)} />
-                أكد الربط دون تعديل رقم بطاقة المستفيد.
+                أؤكد أنه نفس المستفيد.
               </label>
             </div>
           )}
         </div>
         <DialogFooter className="gap-2">
           <Button variant="ghost" onClick={() => onOpenChange(false)}>إلغاء</Button>
-          <Button onClick={() => mutation.mutate()} disabled={!selected || mutation.isPending} className="gap-2">
+          <Button onClick={() => mutation.mutate()} disabled={!selected || mutation.isPending || (!!fingerprint && !confirmMismatch)} className="gap-2">
             {mutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
             ربط الفواتير
           </Button>

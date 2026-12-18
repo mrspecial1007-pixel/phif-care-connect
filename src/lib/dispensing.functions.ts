@@ -248,6 +248,11 @@ export const upsertPatient = createServerFn({ method: "POST" })
     const norm = normalizeArabicName(data.patient_name);
     const card = data.insurance_card_number?.trim() || null;
 
+    if (!data.id) {
+      const { assertNoPendingCardChange } = await import("./phif-card-change.server");
+      await assertNoPendingCardChange(supabaseAdmin, pharmacy_id, card, data.patient_name);
+    }
+
     if (card && !data.id) {
       const { data: existing } = await supabaseAdmin
         .from("patients")

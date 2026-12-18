@@ -775,7 +775,10 @@ describe("PHIF sync foundation", () => {
     expect(source).toContain("patientInsuranceCardRows");
     expect(source).toContain("patient_insurance_cards");
     expect(source).toContain("جدول بطاقات المستفيد غير مطبق بعد");
-    expect(source).toContain("await setCurrentPatientInsuranceCard(db, data.patient_id, card, \"phif_review\")");
+    expect(source).toContain('return resolveCardReview(card, data.fingerprint, "approved")');
+    const atomicMigration = readProjectFile("supabase/migrations/20261217010000_phif_card_changes.sql");
+    expect(atomicMigration).toContain("UPDATE public.phif_invoices SET patient_id=p.id,review_status='linked'");
+    expect(atomicMigration).toContain("IF NOT historical THEN");
     expect(source).toContain("await setCurrentPatientInsuranceCard(db, inserted.id, card, \"phif_review\")");
     expect(reviewRoute).toContain("لا يتم الربط اعتمادًا على تشابه الاسم وحده");
 

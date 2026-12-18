@@ -19,6 +19,9 @@ import {
 import { getPhifInvoiceArchiveStats } from "@/lib/phif-invoices.functions";
 import { CheckCircle2, ClipboardCheck, Database, ExternalLink, Loader2, ReceiptText, RefreshCw, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
+import { findPhifCardChanges } from "@/lib/phif-card-change.functions";
+import { useCardChangeQueue } from "@/lib/phif-card-change.queue";
+import { PhifCardChangeReview } from "@/components/PhifCardChangeReview";
 
 export const Route = createFileRoute("/phif-sync")({
   component: () => (
@@ -29,6 +32,8 @@ export const Route = createFileRoute("/phif-sync")({
 });
 
 function PhifSyncPage() {
+  const findCardChanges = useServerFn(findPhifCardChanges);
+  const [cardChanges, setCardChanges] = useCardChangeQueue();
   const sessionStatus = useServerFn(getPhifSessionStatus);
   const createLoginSession = useServerFn(createPhifLoginSession);
   const inspect = useServerFn(inspectPhifTransactionsRange);
@@ -138,6 +143,10 @@ function PhifSyncPage() {
         qc.invalidateQueries({ queryKey: ["patient_due_tracks"] }),
         qc.invalidateQueries({ queryKey: ["patient_phif_medication_profile"] }),
       ]);
+      if (result.failed_count === 0) {
+        try { setCardChanges(await findCardChanges({ data: {} })); }
+        catch { toast.warning("حُفظت الفواتير؛ تعذر فحص تغيير البطاقات. يمكنك مراجعتها لاحقًا من مراجعة فواتير PHIF."); }
+      }
     } catch (error: any) {
       toast.error(error?.message ?? "فشل حفظ فواتير PHIF");
     } finally {
@@ -199,6 +208,7 @@ function PhifSyncPage() {
 
   return (
     <div className="space-y-4 pb-20">
+      <PhifCardChangeReview reviews={cardChanges} onChange={setCardChanges} />
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold">مزامنة PHIF</h1>

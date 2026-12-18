@@ -37,6 +37,7 @@ const createPatientFromInvoiceSchema = cardSchema.extend({
 const linkExistingPatientSchema = cardSchema.extend({
   patient_id: z.string().uuid(),
   confirm_card_mismatch: z.boolean().optional(),
+  fingerprint: z.string().length(32).optional(),
 });
 
 const addPatientCardSchema = cardSchema.extend({
@@ -1035,6 +1036,8 @@ export const createPatientFromPhifInvoice = createServerFn({ method: "POST" })
     if (existing?.id) throw new Error("يوجد مستفيد بنفس رقم البطاقة بالفعل");
 
     const name = data.patient_name?.trim() || invoices.find((row: any) => row.beneficiary_name)?.beneficiary_name || "مستفيد PHIF";
+    const { assertNoPendingCardChange } = await import("./phif-card-change.server");
+    await assertNoPendingCardChange(db, pharmacy_id, card, name);
     const { data: inserted, error } = await db
       .from("patients")
       .insert({
@@ -1061,35 +1064,37 @@ export const createPatientFromPhifInvoice = createServerFn({ method: "POST" })
 export const linkPhifInvoicesToPatient = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => linkExistingPatientSchema.parse(d))
   .handler(async ({ data }) => {
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { authorizePatientForSessionPharmacy } = await import("@/lib/pharmacy-isolation");
-    const { pharmacy_id } = await requireTiryaqPhifArchiveAccess();
-    const db = supabaseAdmin as any;
+    const { cardReviewContext, registerCardReviews, resolveCardReview } = await import("./phif-card-change.functions");
+    const { readCardPages } = await import("./phif-card-change.server");
+    const context = await cardReviewContext();
+    const { db, pharmacy_id } = context;
     const card = data.insurance_card_number.trim();
-    const invoices = await rowsForReviewCard(db, pharmacy_id, card);
+    if (data.fingerprint && data.confirm_card_mismatch) {
+      // The RPC uses the saved patient_id, never a client-selected replacement.
+      const { data: review, error } = await db.from("phif_card_change_reviews").select("patient_id")
+        .eq("pharmacy_id", pharmacy_id).eq("card_number", card).maybeSingle();
+      if (error || review?.patient_id !== data.patient_id) throw new Error("تغيرت بيانات المراجعة");
+      return resolveCardReview(card, data.fingerprint, "approved");
+    }
+    const invoices = await readCardPages(() => db.from("phif_invoices")
+      .select("id,insurance_card_number,beneficiary_name,dispensing_date,patient_id,review_status")
+      .eq("pharmacy_id", pharmacy_id).eq("insurance_card_number", card));
     if (invoices.length === 0) throw new Error("PHIF review case was not found");
-
+    const { authorizePatientForSessionPharmacy } = await import("@/lib/pharmacy-isolation");
     if (!(await authorizePatientForSessionPharmacy(db, pharmacy_id, data.patient_id))) {
       throw new Error("Patient not found");
     }
     const { data: patient, error } = await db
       .from("patients")
-      .select("id, insurance_card_number")
+      .select("id,patient_name,insurance_card_number,is_archived,review_status")
       .eq("id", data.patient_id)
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!patient) throw new Error("Patient not found");
-    if (patient.insurance_card_number !== card && data.confirm_card_mismatch !== true) {
-      return {
-        ok: false as const,
-        needs_confirmation: true as const,
-        message: "رقم بطاقة المستفيد مختلف عن رقم بطاقة الفاتورة. أكد الربط دون تعديل رقم البطاقة.",
-      };
-    }
-
-    await setCurrentPatientInsuranceCard(db, data.patient_id, card, "phif_review");
-    await linkInvoicesForCard(db, pharmacy_id, card, data.patient_id);
-    return { ok: true as const, patient_id: data.patient_id, linked_invoices: invoices.length };
+    const [review] = await registerCardReviews(context, [{ patient, card, invoices }]);
+    if (!review) throw new Error("تغيرت البيانات؛ أعد تحميل المراجعة");
+    return { ok: false as const, needs_confirmation: true as const, fingerprint: review.fingerprint,
+      message: "أكد هوية المستفيد. تصبح البطاقة الجديدة حالية وتبقى القديمة محفوظة؛ البطاقة السابقة المعروفة لا تُعاد تفعيلها." };
   });
 
 export const rejectPhifReviewCase = createServerFn({ method: "POST" })
