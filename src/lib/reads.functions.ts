@@ -221,17 +221,20 @@ async function loadPatientInsuranceCardsByIds(admin: any, patients: { id: string
   }
   const ids = patients.map((patient) => patient.id);
   if (ids.length === 0) return byPatient;
-  for (let from = 0; ;) {
-    const { data, error } = await admin
-      .from("patient_insurance_cards")
-      .select("patient_id, card_number")
-      .in("patient_id", ids).order("id").range(from, from + 999);
-    if (error) throw new Error("تعذر قراءة البطاقات السابقة للمستفيدين");
-    for (const row of data ?? []) {
-      if (row.patient_id && row.card_number) byPatient.get(row.patient_id)?.add(row.card_number);
+  for (let index = 0; index < ids.length; index += 100) {
+    const batch = ids.slice(index, index + 100);
+    for (let from = 0; ;) {
+      const { data, error } = await admin
+        .from("patient_insurance_cards")
+        .select("patient_id, card_number")
+        .in("patient_id", batch).order("id").range(from, from + 999);
+      if (error) throw new Error("تعذر قراءة البطاقات السابقة للمستفيدين");
+      for (const row of data ?? []) {
+        if (row.patient_id && row.card_number) byPatient.get(row.patient_id)?.add(row.card_number);
+      }
+      if (!data?.length) break;
+      from += data.length;
     }
-    if (!data?.length) break;
-    from += data.length;
   }
   return byPatient;
 }

@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PatientStatusRow } from "../queries";
-import { patientStatusPage } from "../patient-list.server";
+import {
+  patientStatusPage,
+  readDashboardPatientStats,
+  readPatientStatusPage,
+} from "../patient-list.server";
 import {
   currentPatientRows,
   dashboardPatientStats,
@@ -10,10 +14,21 @@ import {
 import { loadPatientStatusesForPharmacy, loadPhifStatusItems } from "../reads.functions";
 import { buildPhifMedicationProfileFromRows } from "../phif-invoices.functions";
 
+const scope = vi.hoisted(() => ({ ids: null as string[] | null, db: null as any }));
+vi.mock("../pharmacy-session.server", () => ({
+  requirePharmacySession: async () => ({
+    pharmacy_id: "a",
+    pharmacy_name: "صيدلية الترياق الشافي",
+  }),
+}));
+vi.mock("../user-management.functions", () => ({ requireTiryaqPermission: async () => {} }));
+vi.mock("@/integrations/supabase/client.server", () => ({
+  supabaseAdmin: { from: (table: string) => scope.db.from(table) },
+}));
 vi.mock("../pharmacy-isolation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pharmacy-isolation")>()),
   patientAccessSetsForSession: async (_db: unknown, pharmacy: string) => ({
-    served: new Set(pharmacy === "a" ? ["p1", "p2"] : ["foreign"]),
+    served: new Set(pharmacy === "a" ? (scope.ids ?? ["p1", "p2"]) : ["foreign"]),
     anyTx: new Set(["p1", "p2", "foreign"]),
     excluded: new Set(["excluded"]),
     accessTableEnforced: true,
@@ -51,8 +66,10 @@ function patient(id: string, patch: Partial<PatientStatusRow> = {}): PatientStat
 // A capped, projection-aware read-only database double. No writes or production data.
 function database(tables: Record<string, any[]>, cap = 2) {
   const calls: { table: string; fields: string; count: boolean; from: number }[] = [];
+  const cardRequests: unknown[][] = [];
   return {
     calls,
+    cardRequests,
     from(table: string) {
       let rows = [...(tables[table] ?? [])],
         fields = "",
@@ -68,6 +85,10 @@ function database(tables: Record<string, any[]>, cap = 2) {
           return query;
         },
         in(key: string, values: unknown[]) {
+          if (table === "patient_insurance_cards") {
+            cardRequests.push(values);
+            if (values.length > 100) throw new Error("HTTP 400: oversized patient_id URL");
+          }
           rows = rows.filter((r) => values.includes(r[key]));
           return query;
         },
@@ -95,8 +116,95 @@ function database(tables: Record<string, any[]>, cap = 2) {
   };
 }
 
-afterEach(() => vi.useRealTimers());
+function largeFixture() {
+  const rows = Array.from({ length: 1000 }, (_, i) =>
+    patient(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`),
+  );
+  scope.ids = rows.map((r) => r.patient_id);
+  const cards = rows.flatMap((r, i) =>
+    Array.from({ length: 3 }, (_, j) => ({
+      id: `${r.patient_id}-${j}`,
+      patient_id: r.patient_id,
+      card_number: `00previous-${i}-${j}`,
+    })),
+  );
+  const db = database(
+    {
+      v_patient_status: [...rows, patient("foreign")],
+      patient_insurance_cards: [
+        ...cards,
+        { id: "foreign", patient_id: "foreign", card_number: "not-authorized" },
+      ],
+    },
+    137,
+  );
+  scope.db = db;
+  return { rows, db };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  scope.ids = null;
+  scope.db = null;
+});
 describe("paged beneficiary reads", () => {
+  it("loads 1,000 scoped UUIDs with all previous cards without oversized URLs", async () => {
+    const { rows, db } = largeFixture();
+    const loaded = await loadPatientStatusesForPharmacy(db, "a", "صيدلية الترياق الشافي", {
+      preparation: false,
+    });
+    expect(loaded).toHaveLength(1000);
+    for (const [i, row] of loaded.entries()) {
+      expect(row.insurance_cards).toHaveLength(4);
+      expect(row.insurance_cards).toContainEqual({
+        card_number: `00previous-${i}-2`,
+        status: "previous",
+      });
+      expect(row.insurance_cards).toContainEqual({
+        card_number: rows[i].insurance_card_number,
+        status: "current",
+      });
+    }
+    const firstRequests = db.cardRequests.slice();
+    expect(firstRequests.every((ids) => ids.length === 100)).toBe(true);
+    expect(new Set(firstRequests.flat())).toEqual(new Set(scope.ids));
+    expect(
+      db.calls.filter((c) => c.table === "patient_insurance_cards" && c.from === 0),
+    ).toHaveLength(10);
+    expect(db.calls.some((c) => c.table === "patient_insurance_cards" && c.from === 274)).toBe(
+      true,
+    );
+    expect(db.cardRequests.every((ids) => ids.length <= 100 && !ids.includes("foreign"))).toBe(
+      true,
+    );
+  });
+  it("loads dashboard statistics for 1,000 scoped beneficiaries without oversized URLs", async () => {
+    const { db } = largeFixture();
+    expect((await readDashboardPatientStats()).total).toBe(1000);
+    expect(db.cardRequests.every((ids) => ids.length <= 100 && !ids.includes("foreign"))).toBe(
+      true,
+    );
+  });
+  it.each(["dashboard", "patients"] as const)(
+    "loads 50 records in %s and searches previous cards across all 1,000 beneficiaries",
+    async (view) => {
+      const { rows, db } = largeFixture();
+      const page = await readPatientStatusPage({ view, q: "", filter: "all", offset: 0 });
+      expect(page.rows).toHaveLength(50);
+      expect(page.next?.offset).toBe(50);
+      expect(page.total).toBe(1000);
+      const match = await readPatientStatusPage({
+        view,
+        q: "00previous-999-2",
+        filter: "all",
+        offset: 0,
+      });
+      expect(match.rows.map((r) => r.patient_id)).toEqual([rows[999].patient_id]);
+      expect(db.cardRequests.every((ids) => ids.length <= 100 && !ids.includes("foreign"))).toBe(
+        true,
+      );
+    },
+  );
   it("returns every matching patient exactly once, not just the first locally loaded subset", async () => {
     const rows = Array.from({ length: 97 }, (_, i) => patient(String(i)));
     let cursor: { offset: number; version?: string } | null = { offset: 0 };
@@ -107,7 +215,7 @@ describe("paged beneficiary reads", () => {
         { view: "patients", q: "", filter: "all", ...cursor },
         true,
       );
-      expect(page.rows.length).toBeLessThanOrEqual(30);
+      expect(page.rows.length).toBeLessThanOrEqual(50);
       expect(page.matched).toBe(97);
       ids.push(...page.rows.map((r) => r.patient_id));
       cursor = page.next;

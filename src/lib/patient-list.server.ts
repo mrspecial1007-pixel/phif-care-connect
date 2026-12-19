@@ -49,7 +49,7 @@ export async function patientStatusPage(
   const version = createHash("sha256").update(JSON.stringify(selected)).digest("hex");
   if (data.offset && data.version !== version)
     throw new Error("تغيرت القائمة؛ أعد تحميلها قبل عرض المزيد");
-  const end = Math.min(data.offset + 30, selected.length);
+  const end = Math.min(data.offset + 50, selected.length);
   return {
     rows: selected.slice(data.offset, end),
     matched: selected.length,

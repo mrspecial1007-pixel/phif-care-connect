@@ -132,7 +132,7 @@ it("reuses fresh cache on remount and preserves valid results on failed refresh"
   expect(second.result.current.list.data?.pages[0].rows).toEqual(page.rows);
 });
 it("fetches the next page only on demand and debounces global search", async () => {
-  mock.page.mockResolvedValue({ ...page, next: { offset: 30, version: "v" } });
+  mock.page.mockResolvedValue({ ...page, next: { offset: 50, version: "v" } });
   const { wrapper } = setup();
   const view = renderHook(({ q }) => usePatientStatusPages("patients", q, "all"), {
     wrapper,
@@ -143,7 +143,7 @@ it("fetches the next page only on demand and debounces global search", async () 
   await act(async () => {
     await view.result.current.fetchNextPage();
   });
-  expect(mock.page.mock.calls[1][0].data).toMatchObject({ offset: 30, version: "v" });
+  expect(mock.page.mock.calls[1][0].data).toMatchObject({ offset: 50, version: "v" });
   view.rerender({ q: "a" });
   view.rerender({ q: "ab" });
   view.rerender({ q: "abc" });
