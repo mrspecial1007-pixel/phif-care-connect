@@ -230,7 +230,7 @@ describe("preparation grouping follows visible beneficiaries and dates", () => {
   it("keeps the existing pharmacy guard, invoice scoping and read-only projection", () => {
     const server = readFileSync("src/lib/reads.functions.ts", "utf8");
     const guard = server.indexOf('if (pharmacy_name !== TIRYAQ_PHARMACY_NAME) return filtered');
-    const scopedLoad = server.indexOf('loadPhifStatusProfiles(admin, pharmacy_id, filtered, care)');
+    const scopedLoad = server.indexOf('loadPhifStatusProfiles(admin, pharmacy_id, filtered, care, cardsByPatient, options.preparation !== false)');
     expect(guard).toBeGreaterThanOrEqual(0);
     expect(scopedLoad).toBeGreaterThan(guard);
     expect(server).toContain('patientAccessSetsForSession(admin, pharmacy_id)');

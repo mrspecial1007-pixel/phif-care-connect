@@ -66,7 +66,9 @@ describe("PHIF active beneficiary status", () => {
     const section = source.slice(source.indexOf("export const listPatientStatuses"), source.indexOf("export const getPatient ="));
     expect(section.indexOf("if (pharmacy_name !== TIRYAQ_PHARMACY_NAME) return filtered")).toBeLessThan(section.indexOf("...resetManualOperationalStatus(row)"));
     // Generic care enrichment preserves Andalus rows; only the PHIF projection resets manual state.
-    const phifProjection = section.slice(section.indexOf("const [phifProfiles, cardsByPatient]"));
+    const projectionStart = section.indexOf("const phifProfiles = await loadPhifStatusProfiles");
+    expect(projectionStart).toBeGreaterThan(0);
+    const phifProjection = section.slice(projectionStart);
     expect(phifProjection).not.toContain("...row,");
     expect(section).not.toMatch(/\.delete\(|\.update\(|\.insert\(/);
   });

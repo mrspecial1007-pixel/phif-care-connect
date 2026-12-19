@@ -221,25 +221,40 @@ async function loadPatientInsuranceCardsByIds(admin: any, patients: { id: string
   }
   const ids = patients.map((patient) => patient.id);
   if (ids.length === 0) return byPatient;
-  const { data, error } = await admin
-    .from("patient_insurance_cards")
-    .select("patient_id, card_number")
-    .in("patient_id", ids);
-  if (!error) {
+  for (let from = 0; ;) {
+    const { data, error } = await admin
+      .from("patient_insurance_cards")
+      .select("patient_id, card_number")
+      .in("patient_id", ids).order("id").range(from, from + 999);
+    if (error) throw new Error("تعذر قراءة البطاقات السابقة للمستفيدين");
     for (const row of data ?? []) {
       if (row.patient_id && row.card_number) byPatient.get(row.patient_id)?.add(row.card_number);
     }
+    if (!data?.length) break;
+    from += data.length;
   }
   return byPatient;
 }
 
 /** Invoice IDs must come from the session-pharmacy-scoped invoice read. */
-export async function loadPhifStatusItems(admin: any, invoiceIds: string[]) {
+export async function loadPhifStatusItems(admin: any, invoiceIds: string[], preparation = true) {
+  if (invoiceIds.length > 100) {
+    const result: any[] = [];
+    for (let start = 0; start < invoiceIds.length; start += 400) {
+      const batches = [];
+      for (let offset = start; offset < Math.min(start + 400, invoiceIds.length); offset += 100) {
+        batches.push(loadPhifStatusItems(admin, invoiceIds.slice(offset, offset + 100), preparation));
+      }
+      result.push(...(await Promise.all(batches)).flat());
+    }
+    return result;
+  }
   const items: any[] = [];
   for (let index = 0; index < invoiceIds.length; index += 100) {
     const batch = invoiceIds.slice(index, index + 100);
     let from = 0;
     const seen = new Set<string>();
+    let knownTotal: number | null = null;
     for (;;) {
       let page: any[] = [];
       let total: number | null = null;
@@ -247,13 +262,19 @@ export async function loadPhifStatusItems(admin: any, invoiceIds: string[]) {
         try {
           const { data, error, count } = await admin
             .from("phif_invoice_items")
-            .select("id, phif_invoice_id, phif_item_id, active_ingredient, strength, brand, quantity, supplier, source_classification, phif_financial_fields, metadata, created_at", { count: "exact" })
+            .select(preparation
+              ? "id, phif_invoice_id, phif_item_id, active_ingredient, strength, brand, quantity, supplier, source_classification, phif_financial_fields, metadata, created_at"
+              : "id,phif_invoice_id,phif_item_id,active_ingredient,strength,brand,quantity,supplier,source_classification,dosage_form:metadata->dosage_form,dosageForm:metadata->dosageForm,form:metadata->form,pharmaceuticalForm:metadata->pharmaceuticalForm",
+              from === 0 ? { count: "exact" } : {})
             .in("phif_invoice_id", batch)
             .order("id", { ascending: true })
             .range(from, from + 999);
           if (error) throw new Error(error.message);
-          page = data ?? [];
-          total = count;
+          page = preparation ? data ?? [] : (data ?? []).map((row: any) => ({ ...row, metadata: {
+            dosage_form: row.dosage_form, dosageForm: row.dosageForm, form: row.form, pharmaceuticalForm: row.pharmaceuticalForm,
+          } }));
+          if (from === 0) knownTotal = count ?? null;
+          total = knownTotal;
           break;
         } catch (error) {
           if (attempt === 2 || !/fetch failed|network|timeout/i.test(String(error))) throw error;
@@ -280,13 +301,13 @@ type StatusPhifProfile = ReturnType<typeof buildPhifMedicationProfileFromRows> &
   preparation_items: PreparationItem[]; preparation_issue: string | null;
 };
 
-async function loadPhifStatusProfiles(admin: any, pharmacyId: string, rows: any[], care: Awaited<ReturnType<typeof loadPatientCare>>) {
+async function loadPhifStatusProfiles(admin: any, pharmacyId: string, rows: any[], care: Awaited<ReturnType<typeof loadPatientCare>>,
+  cardsByPatient: Map<string, Set<string>>, preparation = true) {
   const patients = rows.map((row) => ({
     id: row.patient_id,
     card: row.insurance_card_number ?? null,
   }));
   const patientIds = new Set(patients.map((patient) => patient.id));
-  const cardsByPatient = await loadPatientInsuranceCardsByIds(admin, patients);
   const cardOwner = new Map<string, string>();
   for (const [patientId, cards] of cardsByPatient) {
     for (const card of cards) cardOwner.set(card, patientId);
@@ -296,22 +317,23 @@ async function loadPhifStatusProfiles(admin: any, pharmacyId: string, rows: any[
 
   const invoices: any[] = [];
   const PAGE = 1000;
-  for (let from = 0; ; from += PAGE) {
+  for (let from = 0; ;) {
     const { data, error } = await admin
       .from("phif_invoices")
-      .select("id, invoice_key, invoice_number, insurance_card_number, beneficiary_name, dispensing_date, dispensing_time, status, synced_at, patient_id, review_status")
+      .select("id,invoice_key,invoice_number,insurance_card_number,dispensing_date,status,patient_id")
       .eq("pharmacy_id", pharmacyId)
       .order("id", { ascending: true })
       .range(from, from + PAGE - 1);
     if (error) throw new Error(error.message);
     const page = data ?? [];
     invoices.push(...page.filter((invoice: any) => patientIds.has(invoice.patient_id) || (invoice.insurance_card_number && cards.has(invoice.insurance_card_number))));
-    if (page.length < PAGE) break;
+    if (!page.length) break;
+    from += page.length;
   }
 
   const invoiceIds = invoices.map((invoice) => invoice.id);
   const [items, followUps] = await Promise.all([
-    loadPhifStatusItems(admin, invoiceIds),
+    loadPhifStatusItems(admin, invoiceIds, preparation),
     loadMedicationFollowUps(admin, pharmacyId, patients.map((patient) => patient.id)),
   ]);
 
@@ -335,21 +357,27 @@ async function loadPhifStatusProfiles(admin: any, pharmacyId: string, rows: any[
 
   const settings: any[] = [];
   let preparationIssue: string | null = null;
-  for (let from = 0; ; from += 1000) {
+  for (let from = 0; preparation;) {
     const { data, error } = await admin.from("phif_report_box_settings")
       .select("pharmacy_id,item_identity,units_per_box,base_unit,supplier_quantity_unit,supplier_unit_exceptions")
       .eq("pharmacy_id", pharmacyId).order("item_identity", { ascending: true }).range(from, from + 999);
     if (error) { preparationIssue = "تعذر قراءة تعريفات العبوات؛ تُعرض فقط التحويلات المثبتة في بيانات الفواتير"; break; }
     settings.push(...(data ?? []));
-    if ((data ?? []).length < 1000) break;
+    if (!data?.length) break;
+    from += data.length;
   }
   const profiles = new Map<string, StatusPhifProfile>();
   const preparationSettings = preparationIssue ? [] : settings;
-  const preparationContext = preparationIdentityContext(items, pharmacyId, preparationSettings);
+  const preparationContext = preparation ? preparationIdentityContext(items, pharmacyId, preparationSettings) : undefined;
+  const followUpsByPatient = new Map<string, typeof followUps.rows>();
+  for (const row of followUps.rows) {
+    const group = followUpsByPatient.get(row.patient_id) ?? [];
+    group.push(row); followUpsByPatient.set(row.patient_id, group);
+  }
   for (const [patientId, group] of byPatient) {
-    const profile = externalProfile(buildPhifMedicationProfileFromRows(group.invoices, group.items, [], followUps.rows.filter((row) => row.patient_id === patientId)), care.forPatient(patientId).event);
-    profiles.set(patientId, { ...profile, preparation_items: buildPreparationItems(profile.items, group.items,
-      phifMedicationIdentityKey, pharmacyId, preparationSettings, group.invoices, preparationContext), preparation_issue: preparationIssue });
+    const profile = externalProfile(buildPhifMedicationProfileFromRows(group.invoices, group.items, [], followUpsByPatient.get(patientId) ?? []), care.forPatient(patientId).event);
+    profiles.set(patientId, { ...profile, preparation_items: preparation ? buildPreparationItems(profile.items, group.items,
+      phifMedicationIdentityKey, pharmacyId, preparationSettings, group.invoices, preparationContext) : [], preparation_issue: preparationIssue });
   }
   return profiles;
 }
@@ -360,25 +388,42 @@ export const listPatientStatuses = createServerFn({ method: "GET" }).handler(asy
 });
 
 /** Server internal entry point shared by authenticated reads and the notification scheduler. */
-export async function loadPatientStatusesForPharmacy(admin: any, pharmacy_id: string, pharmacy_name: string) {
+export async function loadPatientStatusesForPharmacy(admin: any, pharmacy_id: string, pharmacy_name: string, options: { preparation?: boolean } = {}) {
   const { served, anyTx, excluded, accessTableEnforced } = await patientAccessSetsForSession(admin, pharmacy_id);
   const rows: any[] = [];
   const PAGE = 1000;
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await admin
-      .from("v_patient_status")
-      .select("*")
-      .range(from, from + PAGE - 1);
-    if (error) throw new Error(error.message);
-    const page = data ?? [];
-    rows.push(...page);
-    if (page.length < PAGE) break;
+  // Push the established access set into the view read; retain the legacy
+  // unserved-patient predicate when the access table is unavailable.
+  const allowed = [...served].filter(id => !excluded.has(id));
+  const batches: (string[] | null)[] = accessTableEnforced
+    ? Array.from({ length: Math.ceil(allowed.length / 100) }, (_, i) => allowed.slice(i * 100, i * 100 + 100))
+    : [null];
+  for (const batch of batches) {
+    for (let from = 0; ;) {
+      let query = admin
+        .from("v_patient_status")
+        .select("patient_id,patient_name,insurance_card_number,national_id,phone,review_status,is_favorite,is_archived,is_follow_up_suspended,follow_up_suspension_reason,current_cycle_id,current_cycle_status,current_cycle_started_at,next_due_date,remaining_days,active_tracks_count,tracks,last_pharmacy_id,last_pharmacy_name,last_dispensing_date,pharmacy_count,is_shared");
+      if (batch) query = query.in("patient_id", batch);
+      const { data, error } = await query.order("patient_id")
+        .range(from, from + PAGE - 1);
+      if (error) throw new Error(error.message);
+      const page = data ?? [];
+      rows.push(...page);
+      if (!page.length) break;
+      from += page.length;
+    }
   }
+  rows.sort((a, b) => a.patient_id.localeCompare(b.patient_id));
   const filtered = rows.filter((r: any) =>
     !excluded.has(r.patient_id)
     && (accessTableEnforced ? served.has(r.patient_id) : served.has(r.patient_id) || !anyTx.has(r.patient_id))
   );
-  const care = await loadPatientCare(admin, pharmacy_id, filtered.map((r: any) => r.patient_id), { summary: true });
+  const [care, cardsByPatient] = await Promise.all([
+    loadPatientCare(admin, pharmacy_id, filtered.map((r: any) => r.patient_id), { summary: true }),
+    pharmacy_name === TIRYAQ_PHARMACY_NAME
+      ? loadPatientInsuranceCardsByIds(admin, filtered.map((row: any) => ({ id: row.patient_id, card: row.insurance_card_number ?? null })))
+      : Promise.resolve(new Map<string, Set<string>>()),
+  ]);
   const withCare = (row: any) => {
     const supplement = care.forPatient(row.patient_id);
     const tracks = externalTracks(row.tracks ?? row.active_tracks ?? [], supplement.event);
@@ -390,13 +435,7 @@ export async function loadPatientStatusesForPharmacy(admin: any, pharmacy_id: st
   };
   if (pharmacy_name !== TIRYAQ_PHARMACY_NAME) return filtered.map(withCare);
 
-  const [phifProfiles, cardsByPatient] = await Promise.all([
-    loadPhifStatusProfiles(admin, pharmacy_id, filtered, care),
-    loadPatientInsuranceCardsByIds(
-      admin,
-      filtered.map((row: any) => ({ id: row.patient_id, card: row.insurance_card_number ?? null })),
-    ),
-  ]);
+  const phifProfiles = await loadPhifStatusProfiles(admin, pharmacy_id, filtered, care, cardsByPatient, options.preparation !== false);
   return filtered.map((row: any) => {
     const insurance_cards = [...(cardsByPatient.get(row.patient_id) ?? new Set<string>())].map((card) => ({
       card_number: card,

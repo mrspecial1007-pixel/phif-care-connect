@@ -755,7 +755,7 @@ describe("PHIF sync foundation", () => {
     const source = readProjectFile("src/lib/phif-invoices.functions.ts");
     const readsSource = readProjectFile("src/lib/reads.functions.ts");
     const queriesSource = readProjectFile("src/lib/queries.ts");
-    const listRoute = readProjectFile("src/routes/patients.index.tsx");
+    const listRoute = readProjectFile("src/lib/patient-list.helpers.ts");
     const patientRoute = readProjectFile("src/routes/patients.$id.tsx");
     const reviewRoute = readProjectFile("src/routes/phif-review.tsx");
 

@@ -1,6 +1,9 @@
 import { createFileRoute, useLocation } from "@tanstack/react-router";
 import { Gate } from "@/components/AppShell";
 import { usePatientStatuses, useSession } from "@/lib/queries";
+import { useDashboardPatientStats, usePatientStatusPages } from "@/lib/patient-list.queries";
+import { selectDashboardPatients } from "@/lib/patient-list.helpers";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,8 +11,7 @@ import { Label } from "@/components/ui/label";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useEffect, useMemo } from "react";
 import { Search, AlertTriangle, Clock, CheckCircle2, Users, Share2, Phone, PhoneOff, Star, CalendarDays, CalendarRange } from "lucide-react";
-import { nameMatchesQuery } from "@/lib/name-normalize";
-import { PatientCard, statusMeta } from "@/components/PatientCard";
+import { PatientCard } from "@/components/PatientCard";
 import { buildPhifPreparationIndex, validPreparationRange } from "@/lib/phif-preparation.helpers";
 import { PhifPreparationList } from "@/components/PhifPreparationList";
 import { DashboardVisitProvider, useDashboardVisit } from "@/components/DashboardNavigation";
@@ -28,108 +30,26 @@ export function DashboardPage() {
 }
 
 function Dashboard() {
-  const { data: rows, isLoading, error, refetch } = usePatientStatuses();
+  const statsQuery = useDashboardPatientStats();
+  const stats = statsQuery.data;
   const { data: session } = useSession();
   const isTiryaq = session?.pharmacy?.name === "صيدلية الترياق الشافي";
   const { view, update, recordListPosition, restoreWindow } = useDashboardVisit();
   const { q, filter, preparationMode, preparationFrom, preparationTo } = view;
+  const prepared = usePatientStatuses(filter === "preparation");
+  const pages = usePatientStatusPages("dashboard", q, filter, filter !== "preparation");
+  const rows = filter === "preparation" ? prepared.data : pages.data?.pages.flatMap(page => page.rows);
+  const isLoading = filter === "preparation" ? prepared.isLoading : pages.isLoading;
+  const error = filter === "preparation" ? prepared.error : pages.error;
+  const refetch = filter === "preparation" ? prepared.refetch : pages.refetch;
   useEffect(() => { if (!isLoading) restoreWindow(); }, [isLoading, restoreWindow]);
   const preparationEnd = preparationMode === "single" ? preparationFrom : preparationTo;
   const preparationValid = validPreparationRange(preparationFrom, preparationEnd);
   const preparation = useMemo(() => buildPhifPreparationIndex(rows ?? [], preparationFrom, preparationEnd), [rows, preparationFrom, preparationEnd]);
 
-  const stats = useMemo(() => {
-    const r = rows ?? [];
-    let review = 0, partial = 0, overdue = 0, due = 0, shared = 0, withPhone = 0, noPhone = 0;
-    for (const x of r) {
-      if (x.is_follow_up_suspended) continue;
-      const m = statusMeta(x);
-      if (m.key === "review") review++;
-      else if (m.key === "partial") partial++;
-      else if (m.key === "overdue" && x.remaining_days !== null && x.remaining_days >= -50) overdue++;
-      else if (m.key === "due") due++;
-      if (x.is_shared) shared++;
-      if (x.phone && x.phone.trim()) withPhone++; else noPhone++;
-    }
-    return { total: r.length, review, partial, overdue, due, shared, withPhone, noPhone };
-  }, [rows]);
-
-  const filtered = useMemo(() => {
-    if (!rows) return [];
-    const searching = !!q.trim();
-    const list = rows.filter((r) => {
-      const matchSearch =
-        !searching ||
-        nameMatchesQuery(r.patient_name, q) ||
-        (r.insurance_card_number ?? "").includes(q.trim()) ||
-        (r.national_id ?? "").includes(q.trim()) ||
-        (r.phone ?? "").includes(q.trim());
-      if (!matchSearch) return false;
-      if (filter === "preparation") return isTiryaq && preparation.has(r.patient_id);
-      if (searching) return true;
-      if (filter === "shared" && !r.is_shared) return false;
-      if (filter === "review" && r.review_status !== "needs_review") return false;
-      if (filter === "overdue" && !(r.remaining_days !== null && r.remaining_days < 0 && r.remaining_days >= -50)) return false;
-      if (filter === "old_follow_up" && !(r.remaining_days !== null && r.remaining_days < -50)) return false;
-      if (filter === "partial" && r.current_cycle_status !== "Partial") return false;
-      if (filter === "has_phone" && !(r.phone && r.phone.trim())) return false;
-      if (filter === "no_phone" && r.phone && r.phone.trim()) return false;
-      if (filter === "favorite" && !r.is_favorite) return false;
-      if (filter === "suspended" && !r.is_follow_up_suspended) return false;
-      
-      if (filter === "active") {
-        if (r.is_follow_up_suspended) return false;
-        if (r.remaining_days !== null && r.remaining_days < -50) return false;
-        if (r.remaining_days !== null && r.remaining_days < -2 && r.remaining_days >= -50) return false;
-        return true;
-      }
-      
-      if (filter === "all") return true;
-
-      return true;
-    });
-
-    const sorted = [...list].sort((a, b) => {
-      if (filter === "preparation") {
-        const first = preparation.get(a.patient_id)!.dueDates[0].date;
-        const second = preparation.get(b.patient_id)!.dueDates[0].date;
-        return first.localeCompare(second) || a.patient_name.localeCompare(b.patient_name, "ar");
-      }
-      const getPriority = (row: any) => {
-        const days = row.remaining_days;
-        if (days === -1) return 0;
-        if (days === -2) return 1;
-        if (days === 0) return 2;
-        if (days > 0) return 3;
-        if (days !== null && days < -2) return 4;
-        return 5;
-      };
-
-      const pa = getPriority(a);
-      const pb = getPriority(b);
-
-      if (pa !== pb) return pa - pb;
-
-      if (a.remaining_days !== null && b.remaining_days !== null) {
-        if (pa === 0 || pa === 1) {
-          // Both are high-priority overdue (-1 or -2)
-          // We want the closest to being due first (least negative absolute value)
-          // -1 (overdue 1 day) should come before -2 (overdue 2 days)
-          return b.remaining_days - a.remaining_days; 
-        }
-        if (pa === 4) {
-          // General overdue (days < -2)
-          // Closest first: -3, -4, -5...
-          // Higher numeric value (closer to 0) first
-          return b.remaining_days - a.remaining_days;
-        }
-        return a.remaining_days - b.remaining_days;
-      }
-      return a.patient_name.localeCompare(b.patient_name, "ar");
-    });
-
-    return filter === "preparation" ? [...new Map(sorted.map((row) => [row.patient_id, row])).values()] : sorted;
-  }, [rows, q, filter, preparation, isTiryaq]);
+  const filtered = useMemo(() => filter === "preparation"
+    ? selectDashboardPatients(rows ?? [], q, filter, isTiryaq, preparationFrom, preparationEnd)
+    : rows ?? [], [rows, q, filter, isTiryaq, preparationFrom, preparationEnd]);
 
   const chips = [
     { k: "active", label: "نشط" },
@@ -151,14 +71,14 @@ function Dashboard() {
       <h1 className="text-xl font-bold">لوحة التحكم</h1>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard label="إجمالي المستفيدين" value={stats.total} icon={Users} />
-        <StatCard label="مشترك بين صيدليات" value={stats.shared} icon={Share2} tone="info" />
-        <StatCard label="متأخر" value={stats.overdue} icon={AlertTriangle} tone="destructive" />
-        <StatCard label="قريب الاستحقاق" value={stats.due} icon={Clock} tone="warning" />
-        <StatCard label="صرف جزئي" value={stats.partial} icon={CheckCircle2} tone="info" />
-        <StatCard label="يحتاج مراجعة" value={stats.review} icon={AlertTriangle} tone="warning" />
-        <StatCard label="لديه رقم هاتف" value={stats.withPhone} icon={Phone} tone="info" />
-        <StatCard label="بدون رقم هاتف" value={stats.noPhone} icon={PhoneOff} tone="warning" />
+        <StatCard label="إجمالي المستفيدين" value={stats?.total} icon={Users} />
+        <StatCard label="مشترك بين صيدليات" value={stats?.shared} icon={Share2} tone="info" />
+        <StatCard label="متأخر" value={stats?.overdue} icon={AlertTriangle} tone="destructive" />
+        <StatCard label="قريب الاستحقاق" value={stats?.due} icon={Clock} tone="warning" />
+        <StatCard label="صرف جزئي" value={stats?.partial} icon={CheckCircle2} tone="info" />
+        <StatCard label="يحتاج مراجعة" value={stats?.review} icon={AlertTriangle} tone="warning" />
+        <StatCard label="لديه رقم هاتف" value={stats?.withPhone} icon={Phone} tone="info" />
+        <StatCard label="بدون رقم هاتف" value={stats?.noPhone} icon={PhoneOff} tone="warning" />
       </div>
 
       <div className="relative">
@@ -218,7 +138,9 @@ function Dashboard() {
         </section>
       )}
 
-      {error ? (
+      {statsQuery.isError && <p role="alert" className="text-sm text-destructive">تعذر تحديث الإحصائيات. <button onClick={() => void statsQuery.refetch()}>إعادة المحاولة</button></p>}
+      {error && rows?.length ? <p role="alert" className="text-sm text-destructive">تعذر التحديث؛ تظهر آخر بيانات محفوظة. <button onClick={() => void refetch()}>إعادة المحاولة</button></p> : null}
+      {error && !rows?.length ? (
         <div role="alert" className="space-y-3 py-10 text-center text-destructive">
           <p>تعذر تحميل المستفيدين. تحقق من الاتصال وحاول مجددًا.</p>
           <Button onClick={() => refetch()}>إعادة المحاولة</Button>
@@ -230,6 +152,7 @@ function Dashboard() {
           {filtered.map((r) => (
             <PatientCard key={r.patient_id} row={r} preparation={filter === "preparation" ? preparation.get(r.patient_id) : undefined} />
           ))}
+          {filter !== "preparation" && pages.hasNextPage && <Button variant="outline" disabled={pages.isFetchingNextPage} onClick={() => void pages.fetchNextPage()}>عرض المزيد</Button>}
           {filtered.length === 0 && (
             <div className="text-center py-10 text-muted-foreground">لا توجد نتائج</div>
           )}
@@ -246,7 +169,7 @@ function StatCard({
   tone = "default",
 }: {
   label: string;
-  value: number;
+  value: number | undefined;
   icon: any;
   tone?: "default" | "destructive" | "warning" | "info";
 }) {
@@ -264,7 +187,7 @@ function StatCard({
         <Icon className="h-5 w-5" />
       </div>
       <div>
-        <div className="text-xl font-bold leading-none">{value}</div>
+        <div className="text-xl font-bold leading-none">{value === undefined ? <Skeleton className="h-5 w-12" aria-label="جاري تحميل الإحصائيات" /> : value}</div>
         <div className="text-xs text-muted-foreground mt-1">{label}</div>
       </div>
     </Card>

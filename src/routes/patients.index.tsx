@@ -1,10 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Gate } from "@/components/AppShell";
-import { usePatientStatuses } from "@/lib/queries";
+import { usePatientStatusPages } from "@/lib/patient-list.queries";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { useEffect, useMemo, useState } from "react";
-import { nameMatchesQuery } from "@/lib/name-normalize";
+import { useState } from "react";
 import { PatientCard } from "@/components/PatientCard";
 import { Plus } from "lucide-react";
 import { AddBeneficiaryDialog } from "@/components/AddBeneficiaryDialog";
@@ -39,95 +38,20 @@ const CHIPS: { k: Filter; label: string }[] = [
   { k: "archived", label: "المؤرشفون" },
 ];
 
-const PAGE_SIZE = 100;
+
 
 function List() {
-  const { data: rows, isLoading } = usePatientStatuses();
+
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const [visible, setVisible] = useState(PAGE_SIZE);
-
-  // Any change to search or filter resets pagination
-  useEffect(() => setVisible(PAGE_SIZE), [q, filter]);
-
-  const total = rows?.length ?? 0;
-
-  const items = useMemo(() => {
-    if (!rows) return [];
-    const qd = q.trim();
-    const list = rows.filter((r) => {
-      const matchSearch =
-        !qd ||
-        nameMatchesQuery(r.patient_name, q) ||
-        (r.insurance_card_number ?? "").includes(qd) ||
-        (r.insurance_cards ?? []).some((card) => card.card_number.includes(qd)) ||
-        (r.national_id ?? "").includes(qd) ||
-        (r.phone ?? "").includes(qd);
-      if (!matchSearch) return false;
-
-      // While searching, include archived matches too. Server-side reads still
-      // restrict rows to the current pharmacy session.
-      if (qd) return true;
-
-      if (filter === "archived") return !!r.is_archived;
-      if (r.is_archived) return false;
-
-      // "الكل" = no status/favorite/phone/pharmacy filtering for non-archived rows.
-      switch (filter) {
-        case "all":
-          return r.remaining_days === null || r.remaining_days >= -3;
-        case "active":
-          return !r.is_follow_up_suspended && (r.remaining_days === null || r.remaining_days >= -2);
-        case "favorite":
-          return !!r.is_favorite;
-        case "overdue":
-          return r.remaining_days !== null && r.remaining_days < 0 && r.remaining_days >= -50;
-        case "old_follow_up":
-          return r.remaining_days !== null && r.remaining_days < -50;
-        case "partial":
-          return r.current_cycle_status === "Partial";
-        case "shared":
-          return !!r.is_shared;
-        case "has_phone":
-          return !!(r.phone && r.phone.trim());
-        case "no_phone":
-          return !(r.phone && r.phone.trim());
-        case "review":
-          return r.review_status === "needs_review";
-        default:
-          return true;
-      }
-    });
-
-    return [...list].sort((a, b) => {
-      const getPriority = (row: any) => {
-        const days = row.remaining_days;
-        if (days === -3) return 0;
-        if (days === -2) return 1;
-        if (days === -1) return 2;
-        if (days === 0) return 3;
-        if (days === 1) return 4;
-        if (days === 2) return 5;
-        if (days === 3) return 6;
-        if (days !== null && days > 3) return 7;
-        if (days !== null && days < -3) return 8;
-        return 9;
-      };
-
-      const pa = getPriority(a);
-      const pb = getPriority(b);
-
-      if (pa !== pb) return pa - pb;
-
-      if (a.remaining_days !== null && b.remaining_days !== null) {
-        return a.remaining_days - b.remaining_days;
-      }
-      return a.patient_name.localeCompare(b.patient_name, "ar");
-    });
-  }, [rows, q, filter]);
+  const pages = usePatientStatusPages("patients", q, filter);
+  const { isLoading, error } = pages;
+  const items = pages.data?.pages.flatMap(page => page.rows) ?? [];
+  const total = pages.data?.pages[0]?.total ?? 0;
+  const matched = pages.data?.pages[0]?.matched ?? 0;
 
   const [addOpen, setAddOpen] = useState(false);
-  const shown = Math.min(visible, items.length);
+  const shown = items.length;
 
   return (
     <div className="space-y-3 w-full min-w-0">
@@ -159,30 +83,32 @@ function List() {
         className="h-12 text-base"
       />
 
-      {!isLoading && (
+      {pages.data && (
         <div className="text-xs text-muted-foreground px-1">
-          عرض {shown} من {items.length} مستفيد
-          {items.length !== total && <span> (الإجمالي {total})</span>}
+          عرض {shown} من {matched} مستفيد
+          {matched !== total && <span> (الإجمالي {total})</span>}
         </div>
       )}
 
+      {error && <p role="alert" className="text-sm text-destructive">تعذر تحديث المستفيدين. <button onClick={() => void pages.refetch()}>إعادة المحاولة</button></p>}
       {isLoading ? (
         <div className="text-center py-10 text-muted-foreground">جاري التحميل…</div>
       ) : (
         <div className="grid gap-2 pb-10 w-full min-w-0">
-          {items.slice(0, visible).map((r) => (
+          {items.map((r) => (
             <PatientCard key={r.patient_id} row={r} />
           ))}
-          {items.length === 0 && (
+          {!error && items.length === 0 && (
             <div className="text-center py-10 text-muted-foreground">لا نتائج</div>
           )}
-          {items.length > visible && (
+          {pages.hasNextPage && (
             <Button
               variant="outline"
               className="mt-2"
-              onClick={() => setVisible((v) => v + PAGE_SIZE)}
+              disabled={pages.isFetchingNextPage}
+              onClick={() => void pages.fetchNextPage()}
             >
-              عرض المزيد ({items.length - visible} متبقٍ)
+              عرض المزيد ({matched - shown} متبقٍ)
             </Button>
           )}
         </div>

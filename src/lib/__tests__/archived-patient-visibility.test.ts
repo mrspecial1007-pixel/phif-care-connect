@@ -20,16 +20,20 @@ describe("archived patient visibility", () => {
 
     expect(source).toContain('| "archived"');
     expect(source).toContain('{ k: "archived", label: "المؤرشفون" }');
-    expect(source).toContain("if (qd) return true");
-    expect(source).toContain('if (filter === "archived") return !!r.is_archived');
-    expect(source).toContain("if (r.is_archived) return false");
+    expect(source).toContain('usePatientStatusPages("patients", q, filter)');
+    const selector = readProjectFile("src/lib/patient-list.helpers.ts");
+    expect(selector).toContain("if (qd) return true");
+    expect(selector).toContain('if (filter === "archived") return !!r.is_archived');
+    expect(selector).toContain("if (r.is_archived) return false");
   });
 
   it("marks archived cards with a readable archived badge and muted styling", () => {
     const source = readProjectFile("src/components/PatientCard.tsx");
 
-    expect(source).toContain("if (row.is_archived)");
-    expect(source).toContain('label: "مؤرشف"');
+    expect(source).toContain('statusMeta(row)');
+    const status = readProjectFile("src/lib/patient-status-display.ts");
+    expect(status).toContain("if (row.is_archived)");
+    expect(status).toContain('label: "مؤرشف"');
     expect(source).toContain('row.is_archived ? "opacity-70 bg-muted/40" : ""');
   });
 

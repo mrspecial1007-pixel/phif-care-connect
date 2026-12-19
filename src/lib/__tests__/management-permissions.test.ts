@@ -101,7 +101,7 @@ describe("Tiryaq management and permissions", () => {
   });
 
   it("orders patient list by the current display due window and hides older overdue by default", () => {
-    const patientRoute = readProjectFile("src/routes/patients.index.tsx");
+    const patientRoute = readProjectFile("src/lib/patient-list.helpers.ts");
     const reads = readProjectFile("src/lib/reads.functions.ts");
     expect(patientRoute).toContain("days === -3");
     expect(patientRoute).toContain("days === 3");

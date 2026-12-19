@@ -94,7 +94,10 @@ describe("read-only PHIF preparation dates", () => {
     expect(route).toContain('preparationMode === "single" ? preparationFrom : preparationTo');
     expect(route).toContain('grid-cols-1 gap-3 sm:grid-cols-2');
     expect(route).toContain('role="alert"');
-    expect(route.indexOf('if (filter === "preparation") return isTiryaq')).toBeLessThan(route.indexOf('if (searching) return true'));
+    expect(route).toContain("selectDashboardPatients(rows");
+    const selector = readFileSync("src/lib/patient-list.helpers.ts", "utf8");
+    expect(selector.indexOf('if (filter === "preparation") return isTiryaq')).toBeGreaterThan(0);
+    expect(selector.indexOf('if (filter === "preparation") return isTiryaq')).toBeLessThan(selector.indexOf('if (searching) return true'));
     const card = readFileSync("src/components/PatientCard.tsx", "utf8");
     expect(card).toContain("للتجهيز: {preparation.itemCount} صنف");
     expect(card).toContain("preparation.dueDates.map");
