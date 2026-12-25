@@ -19,7 +19,8 @@ export function actualUnit(value: unknown): ActualUnit | null {
     pen: ["pen", "pens", "قلم"], vial: ["vial", "vials", "فيال"],
     ampoule: ["amp", "ampoule", "ampoules", "ampul", "أمبول"],
     bottle: ["bottle", "bottles", "عبوة"], drops: ["drop", "drops", "eyedrops", "قطرات"],
-    inhaler: ["inhaler", "spray", "بخاخ"], tube: ["tube", "tubes", "أنبوب"],
+    // INHALATION documents one complete inhaler, not its number of doses.
+    inhaler: ["inhaler", "inhalation", "spray", "بخاخ"], tube: ["tube", "tubes", "أنبوب"],
     ml: ["ml", "مل"], gram: ["g", "gm", "gram", "غرام"], sachet: ["sachet", "sachets", "كيس"],
   };
   return (Object.keys(aliases) as ActualUnit[]).find(unit => aliases[unit].includes(key)) ?? null;

@@ -27,6 +27,30 @@ const preview = (items: any[] = [item], stocks: any[] = [stock]) => actualUnitPr
   items, stocks, decisions: [], scope: { itemId: item.id } });
 
 describe("Actual unit price evidence and explicit manager approval", () => {
+  it.each(["INHALATION", "inhalation", "InHaLaTiOn"])("costs and manually approves %s as complete inhalers without dose conversion", form => {
+    const source = { ...item, brand: "Synthetic inhaler", strength: "100MCG", quantity: 2,
+      phif_financial_fields: { total_amount: 40 } };
+    const target = { ...stock, brand_name: source.brand, strength: source.strength, dosage_unit: form,
+      package_quantity: 200, strips_quantity: null, sale_price: 20, cost_price: 14.9 };
+    const originals = JSON.stringify({ source, target });
+    expect(suggest(source, [target])).toMatchObject({ status: "high_confidence", costUnit: "inhaler",
+      dispensingUnit: "inhaler", factor: 1, projectedCost: 29.8 });
+    expect(calculateActualGrossMargin(source, [target])).toMatchObject({ status: "matched", purchaseCost: 29.8,
+      units: { costUnit: "inhaler", dispensingUnit: "inhaler", factor: 1 } });
+    // A historical discount still requires approval; it never changes the saved sale value.
+    const discounted = { ...source, phif_financial_fields: { total_amount: 35 } };
+    const report = actualUnitPreview({ invoices: [{ id: source.phif_invoice_id, invoice_number: "sample", dispensing_date: "2026-09-01" }],
+      items: [discounted], stocks: [target], decisions: [], scope: { itemId: source.id } });
+    expect(actualDecisionInput(report, { rows: report.rows, dispensingUnit: "inhaler", costUnit: "inhaler", revoke: false })).toHaveLength(1);
+    const approval = { phif_invoice_item_id: source.id, source_signature: actualUnitSourceSignature(discounted),
+      stock_signature: actualStockUnitSignature(target), dispensing_unit: "inhaler" as const, cost_unit: "inhaler" as const,
+      version: 1, is_active: true };
+    const [bound] = applyActualUnitDecisions([discounted], [approval]);
+    expect(calculateActualGrossMargin(bound, [target])).toMatchObject({ status: "matched", purchaseCost: 29.8,
+      invoiceValue: 35, units: { provenance: "manual", factor: 1 } });
+    expect(JSON.stringify({ source, target })).toBe(originals);
+  });
+
   it("proposes Cloud PROSTAM 30 native units at 108.000 cost / 21.600 profit without inventing a tablet form", () => {
     expect(suggest()).toMatchObject({ status: "high_confidence", dispensingUnit: "capsule", costUnit: "capsule",
       expectedValue: 129.6, projectedCost: 108, projectedProfit: 21.6, factor: 1 });
