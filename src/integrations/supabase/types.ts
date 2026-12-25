@@ -1404,6 +1404,87 @@ export type Database = {
           },
         ]
       }
+      phif_card_change_reviews: {
+        Row: {
+          card_number: string
+          decision: string
+          fingerprint: string
+          patient_id: string
+          pharmacy_id: string
+          snapshot: NonNullable<Json>
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          card_number: string
+          decision?: string
+          fingerprint: string
+          patient_id: string
+          pharmacy_id: string
+          snapshot: NonNullable<Json>
+          updated_at?: string
+        }
+        Update: {
+          card_number?: string
+          decision?: string
+          fingerprint?: string
+          patient_id?: string
+          pharmacy_id?: string
+          snapshot?: NonNullable<Json>
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "phif_card_change_reviews_patient_id_fkey"
+            columns: ["patient_id"]
+            isOneToOne: false
+            referencedRelation: "patients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "phif_card_change_reviews_patient_id_fkey"
+            columns: ["patient_id"]
+            isOneToOne: false
+            referencedRelation: "v_patient_pharmacy_access_unassigned"
+            referencedColumns: ["patient_id"]
+          },
+          {
+            foreignKeyName: "phif_card_change_reviews_patient_id_fkey"
+            columns: ["patient_id"]
+            isOneToOne: false
+            referencedRelation: "v_patient_status"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "phif_card_change_reviews_patient_id_fkey"
+            columns: ["patient_id"]
+            isOneToOne: false
+            referencedRelation: "v_patient_status"
+            referencedColumns: ["patient_id"]
+          },
+          {
+            foreignKeyName: "phif_card_change_reviews_pharmacy_id_fkey"
+            columns: ["pharmacy_id"]
+            isOneToOne: false
+            referencedRelation: "pharmacies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "phif_card_change_reviews_pharmacy_id_fkey"
+            columns: ["pharmacy_id"]
+            isOneToOne: false
+            referencedRelation: "v_pharmacies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "phif_card_change_reviews_pharmacy_id_fkey"
+            columns: ["pharmacy_id"]
+            isOneToOne: false
+            referencedRelation: "v_pharmacies_public"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       phif_invoice_items: {
         Row: {
           active_ingredient: string | null
@@ -2964,13 +3045,50 @@ export type Database = {
         Returns: undefined
       }
       phif_actual_canonical_unit: { Args: { p_value: string }; Returns: string }
+      phif_card_identity_evidence: { Args: { s: Json }; Returns: Json }
+      phif_card_review_authorize: {
+        Args: { p_actor: string; p_pharmacy: string }
+        Returns: undefined
+      }
+      phif_card_review_snapshot: {
+        Args: { p_card: string; p_patient: string; p_pharmacy: string }
+        Returns: Json
+      }
       register_gateway_device_with_code: {
         Args: { _code_hash: string; _device_name: string; _fcm_token?: string }
         Returns: Json
       }
+      register_phif_card_reviews: {
+        Args: { p_actor: string; p_pharmacy: string; p_reviews: Json }
+        Returns: {
+          card_number: string
+          decision: string
+          fingerprint: string
+          patient_id: string
+          pharmacy_id: string
+          snapshot: NonNullable<Json>
+          updated_at: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "phif_card_change_reviews"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       replace_phif_stock_snapshots: {
         Args: { p_items: Json; p_pharmacy_id: string; p_sync_run_id: string }
         Returns: number
+      }
+      resolve_phif_card_review: {
+        Args: {
+          p_actor: string
+          p_card: string
+          p_decision: string
+          p_fingerprint: string
+          p_pharmacy: string
+        }
+        Returns: Json
       }
       set_phif_actual_identity_link: {
         Args: {
