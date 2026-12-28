@@ -134,7 +134,7 @@ export function PatientCard({ row, preparation }: { row: PatientStatusRow; prepa
 
   return (
     <>
-      <Card className={`p-3 border-r-4 hover:shadow-md transition ${borderTone(meta.key)} w-full min-w-0 box-border ${row.is_archived ? "opacity-70 bg-muted/40" : ""} ${!row.is_archived && (row.special_treatments_count ?? 0) > 0 ? "bg-primary/5 ring-1 ring-primary/20" : ""}`}>
+      <Card className={`p-3 border-r-4 hover:shadow-md transition ${borderTone(meta.key)} w-full min-w-0 box-border ${row.is_archived ? "opacity-70 bg-muted/40" : ""} ${!row.is_archived && (row.special_treatments_count ?? 0) > 0 ? "bg-special-treatment-muted ring-1 ring-special-treatment/30" : ""}`}>
         <PatientProfileLink patientId={row.patient_id} className="block w-full min-w-0">
           <div className="flex items-start gap-3 w-full min-w-0">
             <div className="flex-1 min-w-0">
@@ -187,7 +187,7 @@ export function PatientCard({ row, preparation }: { row: PatientStatusRow; prepa
             </div>
           </div>
         </PatientProfileLink>
-        {(row.special_treatments_count ?? 0) > 0 && <Button variant="outline" size="sm" className="mt-2 border-primary/30 text-primary" onClick={e => { stop(e); setCareOpen(true); }}>العلاجات الخاصة ({row.special_treatments_count})</Button>}
+        {(row.special_treatments_count ?? 0) > 0 && <Button variant="outline" size="sm" className="mt-2 border-special-treatment/40 text-special-treatment hover:bg-special-treatment/10" onClick={e => { stop(e); setCareOpen(true); }}>العلاجات الخاصة ({row.special_treatments_count})</Button>}
 
         <div className="mt-3">
           {isTiryaq ? (

@@ -26,13 +26,14 @@ describe("special-treatment patient card", () => {
     const view = render(<QueryClientProvider client={client}><PatientCard row={row(2)} /></QueryClientProvider>);
     const button = screen.getByRole("button", { name: /^العلاجات الخاصة \(2\)$/ });
     expect(view.container.querySelector('.border-r-destructive')).not.toBeNull();
-    expect(view.container.querySelector('.bg-primary\\/5')).not.toBeNull();
+    expect(view.container.querySelector('.bg-special-treatment-muted')).not.toBeNull();
+    expect(view.container.querySelector('.ring-special-treatment\\/30')).not.toBeNull();
     await userEvent.setup().click(button);
     expect(screen.getByRole("dialog", { name: "العلاجات الخاصة" }).textContent).toBe("isolated-patient");
     expect(window.location.hash).not.toBe("#profile");
     view.rerender(<QueryClientProvider client={client}><PatientCard row={row(0)} /></QueryClientProvider>);
     expect(screen.queryByRole("button", { name: /العلاجات الخاصة/ })).toBeNull();
-    expect(view.container.querySelector('.bg-primary\\/5')).toBeNull();
+    expect(view.container.querySelector('.bg-special-treatment-muted')).toBeNull();
     expect(view.container.querySelector('.border-r-destructive')).not.toBeNull();
     client.clear();
   });
