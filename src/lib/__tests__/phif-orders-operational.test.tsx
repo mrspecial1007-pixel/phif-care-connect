@@ -96,7 +96,11 @@ describe("operational orders display", () => {
     expect(html).toContain("MEDICINE-1");
     for (const id of [2, 3, 4, 5, 6]) expect(html).not.toContain(`MEDICINE-${id}`);
     expect(html).toContain('aria-expanded="false"');
-    for (const label of ["الكمية:", "B-1", "ORD_10972", "متوسط مدة الاستلام الفعلية", "قيد التوصيل"]) expect(html).toContain(label);
+    for (const label of ["الكمية:", "B-1", "متوسط مدة الاستلام الفعلية", "قيد التوصيل"]) expect(html).toContain(label);
+    // The last five digits of the order number carry the accent colour and bold weight.
+    expect(html).toContain('ORD_<span class="font-bold text-primary">10972</span>');
+    // The waiting duration is red and bold.
+    expect(html).toMatch(/<span class="ms-auto font-bold text-destructive"><bdi dir="ltr" class="tabular-nums">/);
     expect(html).not.toContain("الكمية المطلوبة");
     const expanded = renderExpandedOrdersCard(client, "MEDICINE-1 / TABS / 20MG");
     expect(expanded).toContain('aria-expanded="true"');

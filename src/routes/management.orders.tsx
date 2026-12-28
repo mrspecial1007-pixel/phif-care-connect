@@ -29,6 +29,15 @@ const statusStyle = { received: "border-emerald-200 bg-emerald-50 text-emerald-8
   not_approved: "border-amber-200 bg-amber-50 text-amber-900",
   review: "border-red-200 bg-red-50 text-red-800" };
 
+// The last five characters of a PHIF order number are the part staff read aloud,
+// so they stay bold and in the app's accent colour while the prefix recedes.
+const ORDER_NUMBER_TAIL = 5;
+function OrderNumber({ value }: { value: string }) {
+  const tail = value.length > ORDER_NUMBER_TAIL ? value.slice(-ORDER_NUMBER_TAIL) : value;
+  const head = value.length > ORDER_NUMBER_TAIL ? value.slice(0, -ORDER_NUMBER_TAIL) : "";
+  return <bdi dir="ltr" className="font-semibold">{head}{tail && <span className="font-bold text-primary">{tail}</span>}</bdi>;
+}
+
 export function OrderLineTiming({ row }: {
   row: Pick<ReturnType<typeof ordersView>["rows"][number], "createdAt" | "status" | "receivedAt" | "receipt" | "duration">
     & Partial<Pick<ReturnType<typeof ordersView>["rows"][number], "stage" | "approvedAt" | "deliveredAt">>;
@@ -194,7 +203,7 @@ function OrdersBody({ scope }: { scope: string }) {
       </p>}
       {filters.tab === "orders" ? <div className="grid min-w-0 gap-3 md:grid-cols-2">
         {view.orders.slice(0, limit).map(order => <article key={order.id} className="min-w-0 space-y-2 rounded-lg border bg-card p-3">
-          <h2 className="break-all text-sm font-bold"><bdi>{order.number}</bdi></h2>
+          <h2 className="break-all text-sm font-bold"><OrderNumber value={order.number} /></h2>
           <p className="text-xs text-muted-foreground">إنشاء: {dateLabel(order.createdAt)}</p>
           {order.detailError ? <p className="text-xs text-red-800">{order.detailError}</p> : <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
             {Object.entries(ORDER_STAGES).map(([status, label]) => <span key={status}>{label}: {order.stageCounts[status as keyof typeof ORDER_STAGES]}</span>)}
@@ -215,8 +224,10 @@ function OrdersBody({ scope }: { scope: string }) {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
                 <span>الكمية: <strong className="tabular-nums">{qty == null ? "—" : qty.toLocaleString("en-US")}</strong></span>
                 <span>تشغيلة: <bdi className="font-semibold">{row.batch || "—"}</bdi></span>
-                <span>طلب: <bdi>{row.orderNumber}</bdi></span>
-                <span className="ms-auto font-semibold">{row.duration.days == null ? "—" : `${row.duration.days.toLocaleString("ar-LY")} يوم`}</span>
+                <span>طلب: <OrderNumber value={row.orderNumber} /></span>
+                {row.duration.days == null
+                  ? <span className="ms-auto font-semibold text-muted-foreground">—</span>
+                  : <span className="ms-auto font-bold text-destructive"><bdi dir="ltr" className="tabular-nums">{row.duration.days.toLocaleString("ar-LY")}</bdi> يوم</span>}
               </div>
             </button>
             {expanded && <div className="mt-2 space-y-2 border-t pt-2">
