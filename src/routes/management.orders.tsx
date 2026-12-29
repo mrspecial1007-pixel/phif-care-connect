@@ -29,8 +29,7 @@ const statusStyle = { received: "border-emerald-200 bg-emerald-50 text-emerald-8
   not_approved: "border-amber-200 bg-amber-50 text-amber-900",
   review: "border-red-200 bg-red-50 text-red-800" };
 
-// The last five characters of a PHIF order number are the part staff read aloud,
-// so they stay bold and in the app's accent colour while the prefix recedes.
+// Highlight the order number suffix without changing the displayed identifier.
 const ORDER_NUMBER_TAIL = 5;
 function OrderNumber({ value }: { value: string }) {
   const tail = value.length > ORDER_NUMBER_TAIL ? value.slice(-ORDER_NUMBER_TAIL) : value;
