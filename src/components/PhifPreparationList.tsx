@@ -3,7 +3,11 @@ import { ArrowRight, ChevronLeft, ClipboardList, Search } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { groupPreparationItems, preparationNumber, preparationUnitLabel, preparationEstimatedBoxes, preparationQuantityLabel, preparationTotalLabel, type PreparationPatient } from "@/lib/phif-preparation-list.helpers";
+import { groupPreparationItems, preparationEstimatedBoxes, preparationQuantityLabel, preparationTotalLabel, type PreparationPatient, type PreparationItem } from "@/lib/phif-preparation-list.helpers";
+import { useQueryClient } from "@tanstack/react-query";
+import { useSession } from "@/lib/queries";
+import { patientSessionScope } from "@/lib/patient-cache.helpers";
+import { saveReportBoxSetting } from "@/lib/items-analytics.functions";
 import type { PhifPreparationSummary } from "@/lib/phif-preparation.helpers";
 import { normalizeText } from "@/lib/medication-normalize";
 import { emptyPreparationList, type PreparationListState } from "@/lib/dashboard-navigation.helpers";
@@ -22,6 +26,48 @@ export function PreparationTotal({ summary }: { summary: Parameters<typeof prepa
   return <div className="text-left text-primary">
     <div className="break-words text-sm font-bold leading-6">{preparationTotalLabel(summary)}</div>
     <p className="text-xs font-normal leading-5 text-muted-foreground">من آخر صرف</p>
+  </div>;
+}
+
+function BeneficiaryCount({ count }: { count: number }) {
+  return <span className="inline-flex items-center gap-1 rounded-full bg-[#102c55] px-2.5 py-1 text-white">
+    <bdi className="text-base font-bold">{count}</bdi> مستفيد
+  </span>;
+}
+
+export function PreparationPackEditor({ item }: { item: PreparationItem }) {
+  const session = useSession();
+  const client = useQueryClient();
+  const [value, setValue] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const scope = patientSessionScope(session.data);
+  if (!scope || session.isError || session.data?.user?.role !== "admin")
+    return <p>حفظ حجم العبوة متاح للمدير فقط</p>;
+  const identity = item.settingIdentity, baseUnit = item.quantityUnit;
+  if (!identity || !baseUnit) return <p>راجع هوية الصنف أو تعريف العبوة الحالي قبل الحفظ</p>;
+  const unitsPerBox = Number(value);
+  const valid = Number.isInteger(unitsPerBox) && unitsPerBox >= 1 && unitsPerBox <= 10000;
+  async function save() {
+    if (!identity || !baseUnit || !valid || saving) return;
+    setSaving(true);
+    setMessage("");
+    try {
+      await saveReportBoxSetting({ data: { identity, baseUnit, unitsPerBox, version: 0 } });
+      setMessage("تم حفظ حجم العبوة");
+      await client.invalidateQueries({ queryKey: ["patient_status", scope], exact: true }, { throwOnError: true });
+      void client.invalidateQueries({ queryKey: ["items_analytics", scope] });
+    } catch {
+      setMessage("تعذر تأكيد الحفظ أو التحديث؛ حدّث القائمة قبل إعادة المحاولة");
+    } finally { setSaving(false); }
+  }
+  return <div className="space-y-1">
+    <div className="flex flex-wrap items-center gap-2">
+      <Input aria-label="حجم العبوة" type="number" min={1} max={10000} step={1} value={value}
+        disabled={saving} onChange={e => setValue(e.target.value)} className="w-28 text-base" />
+      <Button size="sm" disabled={!valid || saving} onClick={save}>حفظ حجم العبوة</Button>
+    </div>
+    {message && <p role="status">{message}</p>}
   </div>;
 }
 
@@ -74,7 +120,7 @@ export function PhifPreparationList({ rows, preparation, from, to, state, onStat
           <div className="border-b py-3">
             <h2 className="break-words text-base font-bold"><bdi>{selected.name}</bdi></h2>
             <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground"><bdi>{selected.strength}</bdi><span>{selected.form || "الشكل غير مسجل"}</span></div>
-            <p className="mt-2 text-sm">{selected.beneficiaries.length} مستفيد</p>
+            <p className="mt-2 text-sm"><BeneficiaryCount count={selected.beneficiaries.length} /></p>
             <div className="mt-1"><PreparationTotal summary={selected} /></div>
           </div>
           <ul className="divide-y">
@@ -89,9 +135,7 @@ export function PhifPreparationList({ rows, preparation, from, to, state, onStat
                 const estimate = preparationEstimatedBoxes(item);
                 return <div key={`${item.id}:${item.dueDate}:${item.sourceItemIds.join(":")}`} className="space-y-1 text-xs text-muted-foreground">
                 <p>التجهيز التقديري: {preparationQuantityLabel(item)}</p>
-                {estimate.issue && <p className="text-amber-800">{estimate.issue}</p>}
-                <p>{item.quantity === null ? "آخر صرف بدون كمية مسجلة" : `آخر كمية صرف مسجلة: ${preparationNumber(item.quantity)} ${preparationUnitLabel(item.quantityUnit)}`}</p>
-                {item.packageSize !== null && <p>عبوة آخر صرف: {item.packageSize} {preparationUnitLabel(item.packageUnit)}</p>}
+                {estimate.issue === "حدد حجم العبوة" && <PreparationPackEditor item={item} />}
                 <p>الاستحقاق: <bdi>{item.dueDate}</bdi>{item.latestDate && <> · آخر صرف: <bdi>{item.latestDate}</bdi></>}</p>
                 <p className="text-amber-800">{item.lastDispensingPartial
                   ? "فاتورة آخر صرف مسجلة كصرف جزئي؛ التقدير لا يمثل كامل الاحتياج."
@@ -106,7 +150,7 @@ export function PhifPreparationList({ rows, preparation, from, to, state, onStat
                 <div className="min-w-0">
                   <h2 className="break-words text-sm font-semibold leading-6"><bdi>{group.name}</bdi></h2>
                   <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground"><bdi>{group.strength || "التركيز غير مسجل"}</bdi><span>{group.form || "الشكل غير مسجل"}</span></div>
-                  <p className="mt-1 text-xs">{group.beneficiaries.length} مستفيد · {group.itemCount} صنف مستحق</p>
+                  <p className="mt-1 flex flex-wrap items-center gap-1 text-xs"><BeneficiaryCount count={group.beneficiaries.length} /> {group.itemCount} صنف مستحق</p>
                 </div>
                 <div className="flex max-w-32 items-center gap-1 text-teal-800">
                   <div className="text-left">

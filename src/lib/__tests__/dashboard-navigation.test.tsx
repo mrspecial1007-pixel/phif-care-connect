@@ -1,11 +1,30 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { canReturnToDashboard, dashboardScope, defaultDashboardView, readDashboardView, saveDashboardView } from "../dashboard-navigation.helpers";
-import { PreparationTotal } from "@/components/PhifPreparationList";
+import { PreparationTotal, PreparationPackEditor } from "@/components/PhifPreparationList";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { PreparationItem } from "../phif-preparation-list.helpers";
+import { useSession } from "@/lib/queries";
+
+vi.mock("@/lib/queries", () => ({ useSession: vi.fn() }));
 
 vi.mock("@/components/DashboardNavigation", () => ({ PatientProfileLink: () => null }));
 const session = (pharmacy = "tiryaq", user = "manager") => ({ unlocked: true, pharmacy: { id: pharmacy }, user: { id: user, role: "admin" } });
 const scope = dashboardScope(session());
+it.each(["admin", "employee"])("limits the missing pack editor to administrators: %s", role => {
+  const client = new QueryClient();
+  vi.mocked(useSession).mockReturnValue({ data: { ...session(), user: { ...session().user, role } } } as ReturnType<typeof useSession>);
+  const item = { settingIdentity: '["amlodipine","5mg","tablet"]', quantityUnit: "tablet" } as PreparationItem;
+  const html = renderToStaticMarkup(<QueryClientProvider client={client}><PreparationPackEditor item={item} /></QueryClientProvider>);
+  if (role === "admin") {
+    expect(html).toContain('type="number"');
+    expect(html).toContain("حفظ حجم العبوة");
+  } else {
+    expect(html).not.toContain("<input");
+    expect(html).toContain("متاح للمدير فقط");
+  }
+  client.clear();
+});
 const storage = () => {
   const values = new Map<string, string>();
   return { getItem: (key: string) => values.get(key) || null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); } };
@@ -52,7 +71,8 @@ describe("dashboard restoration is scoped to a history entry", () => {
     expect(html).toContain("2 علبة تقديرية"); expect(html).toContain("من آخر صرف");
     const partial = renderToStaticMarkup(<PreparationTotal summary={{ boxes: null, knownBoxes: 1.5, knownItemCount: 1, unitQuantities: { tablet: 45 } }} />);
     const decimal = new Intl.NumberFormat("ar-LY-u-nu-latn", { maximumFractionDigits: 6 }).format(1.5);
-    expect(partial).toContain(`${decimal} علبة تقديرية + 45 قرص`);
+    expect(partial).toContain(`${decimal} علبة تقديرية + حدد حجم العبوة`);
+    expect(partial).not.toContain("قرص");
     expect(renderToStaticMarkup(<PreparationTotal summary={{ boxes: null, knownBoxes: 0, knownItemCount: 0, missingQuantityCount: 1 }} />)).toContain("آخر صرف بدون كمية مسجلة");
   });
 });

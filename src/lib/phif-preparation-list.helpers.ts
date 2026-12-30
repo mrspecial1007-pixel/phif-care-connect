@@ -2,13 +2,14 @@ import type { PhifMedicationProfileItem } from "./phif-invoices.functions";
 import type { PhifPreparationSummary } from "./phif-preparation.helpers";
 import { ACTUAL_UNITS, actualUnit, type ActualUnit } from "./actual-units.helpers";
 import { normalizeActiveIngredient } from "./medication-normalize";
-import { REPORT_IDENTITY_REASONS, reportForm, reportSettingKey, reportStrength, resolveReportIdentities } from "./report-medication-evidence.helpers";
+import { REPORT_IDENTITY_REASONS, reportForm, reportSettingKey, reportStrength, resolveReportIdentities, scientificReportIdentity } from "./report-medication-evidence.helpers";
 
 export type PreparationItem = {
   id: string; name: string; strength: string; form: string; dueDate: string; identityComplete: boolean;
   latestDate: string | null; sourceItemIds: string[];
   quantity: number | null; quantityUnit: ActualUnit | null;
   packageSize: number | null; packageUnit: ActualUnit | null;
+  settingIdentity?: string;
   lastDispensingBoxes: number | null; issue: string | null;
   lastDispensingPartial?: true | null;
   scientificName?: string | null; sourceProductIds?: string[]; formIssue?: string | null;
@@ -109,10 +110,19 @@ export function buildPreparationItems(
     // The invoice status is preserved by Bridge; do not infer partial dispensing from a fraction of a box.
     const status = invoices.find(invoice => invoiceIds.has(invoice.id))?.status?.trim().toLowerCase().replace(/\s+/g, " ");
     base.lastDispensingPartial = status && ["partial", "partially dispensed", "صرف جزئي", "تم الصرف جزئيا", "تم الصرف جزئيًا"].includes(status) ? true : null;
+    const preparationKey = (row: any) => {
+      const identity = identities.get(row.id);
+      if (!identity?.form && base.identityComplete && !base.formIssue && !context.blocked.has(key))
+        return scientificReportIdentity(row, form).key;
+      return identity?.key;
+    };
+    const keys = new Set(latest.map(preparationKey));
+    const settingKey = keys.size === 1 ? [...keys][0] : undefined;
+    if (settingKey && reportSettingKey(settingKey) === settingKey && base.identityComplete && !base.formIssue && !context.blocked.has(key)
+      && !scoped.some(s => reportSettingKey(s.item_identity) === settingKey)) base.settingIdentity = settingKey;
     const conversions = latest.map(row => {
-      const key = identities.get(row.id)?.key;
-      const candidates = row.source_classification === "phif-supplier"
-        ? scoped.filter(s => key && reportSettingKey(s.item_identity) === key) : [];
+      const key = preparationKey(row);
+      const candidates = scoped.filter(s => key && reportSettingKey(s.item_identity) === key);
       const conflict = new Set(candidates.map(s => s.units_per_box)).size > 1;
       const setting = conflict ? null : candidates[0];
       const quantity = recordedNumber(row.quantity);
@@ -121,16 +131,19 @@ export function buildPreparationItems(
       const formUnit = actualUnit(form);
       const unit = formUnit && !["box", "strip"].includes(formUnit) ? formUnit : null;
       const meta = row.metadata || {};
-      const pack = packageCount([meta.package_quantity, meta.packageQuantity, setting?.units_per_box]);
+      const imported = packageCount([meta.package_quantity, meta.packageQuantity]);
+      const pack = packageCount([meta.package_quantity, meta.packageQuantity,
+        row.source_classification === "phif-supplier" || !imported.value ? setting?.units_per_box : null]);
       const packageUnit = unit;
-      const size = conflict || pack.conflict ? null : pack.value;
+      const size = conflict || pack.conflict || (setting && !imported.value && actualUnit(setting.base_unit) !== unit) ? null : pack.value;
       const issue = quantity === null ? "آخر صرف بدون كمية مسجلة"
-        : !size ? "حجم العبوة غير معروف؛ تُعرض الكمية بالوحدة الصغرى" : null;
+        : !size ? "حدد حجم العبوة" : null;
       const boxes = quantity !== null && size ? quantity / size : null;
-      return { quantity, unit, size, packageUnit, boxes, issue };
+      return { quantity, unit, size, packageUnit, boxes, issue, ambiguous: conflict || pack.conflict };
     });
     const units = new Set(conversions.map(c => c.unit)), sizes = new Set(conversions.map(c => c.size));
     const issue = conversions.find(c => c.issue)?.issue || (units.size > 1 || sizes.size > 1 ? "وحدات أو عبوات بنود آخر فاتورة متعارضة" : null);
+    if (conversions.some(c => c.ambiguous) || sizes.size > 1) delete base.settingIdentity;
     return { ...base, quantity: conversions.every(c => c.quantity !== null) && units.size === 1
       ? conversions.reduce((sum, c) => sum + (c.quantity ?? 0), 0) : null,
       quantityUnit: units.size === 1 ? conversions[0].unit : null,
@@ -142,25 +155,28 @@ export function buildPreparationItems(
 export function preparationEstimatedBoxes(item: PreparationItem) {
   const quantity = recordedNumber(item.quantity), pack = packageCount([item.packageSize]);
   if (quantity === null) return { boxes: null, issue: "آخر صرف بدون كمية مسجلة" };
-  if (!pack.value || pack.conflict) return { boxes: null, issue: "حجم العبوة غير معروف؛ تُعرض الكمية بالوحدة الصغرى" };
-  return { boxes: quantity / pack.value, issue: null };
+  const unit = item.quantityUnit ?? actualUnit(item.form);
+  const insulin = /insulin|أنسولين|انسولين/i.test(item.scientificName || item.name);
+  if (unit === "inhaler" || unit === "drops" || (insulin && ["pen", "vial", "cartridge", "bottle", "box"].includes(unit || "")))
+    return { boxes: quantity, issue: null };
+  const by28 = quantity % 28 === 0, by30 = quantity % 30 === 0;
+  const size = by28 !== by30 ? (by28 ? 28 : 30) : pack.value;
+  return size ? { boxes: quantity / size, issue: null } : { boxes: null, issue: "حدد حجم العبوة" };
 }
 
 export function preparationQuantityLabel(item: PreparationItem) {
   const quantity = recordedNumber(item.quantity);
   if (quantity === null) return "آخر صرف بدون كمية مسجلة";
   const { boxes } = preparationEstimatedBoxes(item);
-  return boxes === null ? `${preparationNumber(quantity)} ${preparationUnitLabel(item.quantityUnit)}`
-    : `${preparationNumber(boxes)} علبة`;
+  return boxes === null ? "حدد حجم العبوة" : `${preparationNumber(boxes)} علبة تقديرية`;
 }
 
 export function preparationTotalLabel(summary: { boxes: number | null; knownBoxes: number; knownItemCount: number;
-  unitQuantities?: Partial<Record<ActualUnit | "unit", number>>; missingQuantityCount?: number }) {
+  unitQuantities?: Partial<Record<ActualUnit | "unit", number>>; missingQuantityCount?: number; unresolvedCount?: number }) {
   const parts: string[] = [];
   if (summary.knownItemCount > 0) parts.push(`${preparationNumber(summary.knownBoxes)} علبة تقديرية`);
-  for (const [unit, quantity] of Object.entries(summary.unitQuantities || {})) {
-    if (quantity !== undefined) parts.push(`${preparationNumber(quantity)} ${preparationUnitLabel(unit === "unit" ? null : unit as ActualUnit)}`);
-  }
+  if ((summary.unresolvedCount ?? Object.keys(summary.unitQuantities || {}).length) > (summary.missingQuantityCount ?? 0))
+    parts.push("حدد حجم العبوة");
   if (summary.missingQuantityCount) parts.push("آخر صرف بدون كمية مسجلة");
   return parts.join(" + ") || "آخر صرف بدون كمية مسجلة";
 }
@@ -246,7 +262,7 @@ export function groupPreparationItems(rows: PreparationPatient[], preparation: M
       }
       person.items.push(item);
       if (item.lastDispensingPartial) group.partialCount++;
-      // Use only the server-verified invoice conversion, not legacy required-quantity totals.
+      // Estimate each beneficiary's last dispensing before adding boxes.
       const { boxes } = preparationEstimatedBoxes(item);
       if (boxes === null) {
         group.boxes = null; person.boxes = null; group.unresolvedCount++; person.unresolvedCount++;

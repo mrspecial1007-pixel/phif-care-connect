@@ -66,9 +66,9 @@ describe("read-only preparation quantities from saved invoice data", () => {
       expect(project(rows, [invoice], [{ ...setting, supplier_unit_exceptions: { invoice: unit } }]).details[0].lastDispensingBoxes).toBe(1);
     }
   });
-  it("never applies a Supplier definition to Actual", () => {
+  it("uses a scoped definition for preparation when Actual has no recorded pack", () => {
     expect(project([source({ source_classification: "actual-supplier", metadata: {} })], [invoice], [setting]).details[0])
-      .toMatchObject({ lastDispensingBoxes: null, quantityUnit: "tablet", packageSize: null });
+      .toMatchObject({ lastDispensingBoxes: 1.5, quantityUnit: "tablet", packageSize: 30 });
   });
   it("divides minor-unit quantities by pack size regardless of imported strip labels", () => {
     const strip = { dosage_form: "tablet", quantity_unit: "STRIP", package_quantity: 30, strips_quantity: 3 };
@@ -92,6 +92,28 @@ describe("read-only preparation quantities from saved invoice data", () => {
 });
 
 describe("preparation estimates use only verified last-dispensing conversions", () => {
+  it.each([[28, 1], [56, 2], [30, 1], [90, 3], [420, null], [840, null], [31, null], [0, null]])("uses only an exclusive divisor for %i without a pack", (quantity, boxes) => {
+    expect(preparationEstimatedBoxes(dto({ quantity, packageSize: null })).boxes).toBe(boxes);
+  });
+  it("uses documented sizes for ambiguous quantities and estimates separately before summation", () => {
+    expect(preparationEstimatedBoxes(dto({ quantity: 420, packageSize: 28 })).boxes).toBe(15);
+    expect(preparationEstimatedBoxes(dto({ quantity: 840, packageSize: 30 })).boxes).toBe(28);
+    const rows = [person("1", [dto({ quantity: 28 })]), person("2", [dto({ quantity: 30, packageSize: 28 })]),
+      person("3", [dto({ quantity: 31, packageSize: null })])];
+    const group = groupPreparationItems(rows, buildPhifPreparationIndex(rows, "2026-10-29", "2026-10-29")).groups[0];
+    expect(group).toMatchObject({ boxes: null, knownBoxes: 2, unresolvedCount: 1 });
+    expect(preparationTotalLabel(group)).toBe("2 علبة تقديرية + حدد حجم العبوة");
+  });
+  it.each(["inhaler", "drops", "pen", "vial"] as const)("keeps whole packages for %s", unit => {
+    expect(preparationEstimatedBoxes(dto({ name: "Insulin", quantityUnit: unit, quantity: 30, packageSize: 1000 })).boxes).toBe(30);
+  });
+  it("offers a canonical setting only for a missing pack, then reads it without overriding an Actual pack", () => {
+    const row = source({ source_classification: "actual-supplier", metadata: { dosage_form: "tablet" } });
+    expect(project([row]).details[0].settingIdentity).toBe(setting.item_identity);
+    expect(project([row], [invoice], [setting]).details[0].packageSize).toBe(30);
+    expect(project([{ ...row, metadata: { dosage_form: "tablet", package_quantity: 56 } }], [invoice], [setting]).details[0].packageSize).toBe(56);
+    expect(project([row], [invoice], [{ ...setting, pharmacy_id: "other" }]).details[0].packageSize).toBeNull();
+  });
   it("uses last dispensing without requiring independent need and always labels the result as estimated", () => {
     for (const quantity of [15, 30, 45, 0]) {
       const item = project([source({ quantity })]).details[0];
@@ -435,9 +457,9 @@ describe("preparation identity is independent of quantity and beneficiary IDs", 
       .toMatchObject({ quantity: 30, quantityUnit: "tablet", lastDispensingBoxes: 1 });
   });
   it("keeps 30 unconvertible units alongside one documented box", () => {
-    const row = person("1", [dto({ quantity: 30 }), dto({ id: "unpacked", quantity: 30, packageSize: null, quantityUnit: null, sourceItemIds: ["other"] })]);
+    const row = person("1", [dto({ quantity: 30 }), dto({ id: "unpacked", quantity: 31, packageSize: null, quantityUnit: null, sourceItemIds: ["other"] })]);
     const group = groupPreparationItems([row], buildPhifPreparationIndex([row], "2026-10-29", "2026-10-29")).groups[0];
-    expect(group).toMatchObject({ knownBoxes: 1, unitQuantities: { unit: 30 }, missingQuantityCount: 0 });
+    expect(group).toMatchObject({ knownBoxes: 1, unitQuantities: { unit: 31 }, missingQuantityCount: 0 });
   });
   it("retains a missing quantity instead of turning it into zero", () => {
     const row = person("1", [dto({ quantity: null })]);
